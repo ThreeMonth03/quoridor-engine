@@ -8,9 +8,10 @@ from pathlib import Path
 # Paths are relative to cpp/. Each layer may also include its own headers.
 _DEPENDENCIES = {
     "quoridor/rules": set(),
+    "quoridor/nn": {"quoridor/rules"},
     "quoridor/search": {"quoridor/rules"},
     "quoridor/qtp": {"quoridor/rules", "quoridor/search"},
-    "quoridor/python": {"quoridor/rules", "quoridor/search"},
+    "quoridor/python": {"quoridor/rules", "quoridor/search", "quoridor/nn"},
     "binary/engine": {"quoridor/qtp"},
     "binary/perft": {"quoridor/rules"},
     "binary/pymod": {"quoridor/python"},

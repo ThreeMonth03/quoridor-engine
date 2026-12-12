@@ -46,6 +46,10 @@ target_include_directories(quoridor_rules PUBLIC cpp)
 target_compile_features(quoridor_rules PUBLIC cxx_std_20)
 set_target_properties(quoridor_rules PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
+add_library(quoridor_nn STATIC cpp/quoridor/nn/encoding.cpp)
+target_link_libraries(quoridor_nn PUBLIC quoridor_rules)
+set_target_properties(quoridor_nn PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
 add_library(quoridor_search STATIC
     cpp/quoridor/search/search.cpp
     cpp/quoridor/search/players.cpp
@@ -83,8 +87,11 @@ if(QUORIDOR_BUILD_PYTHON)
     endif()
     set(QUORIDOR_PYTHON_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/quoridor"
         CACHE PATH "Output directory for the quoridor._core extension")
-    add_library(quoridor_python STATIC cpp/quoridor/python/wrap_state.cpp)
-    target_link_libraries(quoridor_python PUBLIC quoridor_rules pybind11::module)
+    add_library(quoridor_python STATIC
+        cpp/quoridor/python/wrap_state.cpp
+        cpp/quoridor/python/wrap_nn.cpp
+    )
+    target_link_libraries(quoridor_python PUBLIC quoridor_rules quoridor_nn pybind11::module)
     set_target_properties(quoridor_python PROPERTIES
         CXX_VISIBILITY_PRESET hidden
         POSITION_INDEPENDENT_CODE ON
@@ -100,6 +107,7 @@ endif()
 if(BUILD_TESTING)
     enable_testing()
     add_executable(quoridor_gtests
+        gtests/test_nn_encoding.cpp
         gtests/test_rules_state.cpp
         gtests/test_rules_notation.cpp
         gtests/test_rules_perft.cpp
@@ -108,7 +116,7 @@ if(BUILD_TESTING)
         gtests/test_qtp_session.cpp
     )
     target_link_libraries(quoridor_gtests PRIVATE
-        quoridor_qtp quoridor_search quoridor_rules GTest::gtest_main
+        quoridor_qtp quoridor_search quoridor_rules quoridor_nn GTest::gtest_main
     )
     include(GoogleTest)
     gtest_discover_tests(quoridor_gtests DISCOVERY_MODE PRE_TEST)
