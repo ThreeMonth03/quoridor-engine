@@ -6,9 +6,14 @@
 #include <cassert>
 #include <cstdlib>
 #include <limits>
+#include <new>
 #include <optional>
 #include <span>
 #include <stdexcept>
+#include <stop_token>
+#include <system_error>
+#include <thread>
+#include <utility>
 #include <vector>
 
 namespace quoridor::detail
@@ -173,11 +178,81 @@ struct TableEntry
     Bound bound = Bound::EXACT;
 }; /* end struct TableEntry */
 
+constexpr hash_type SQUARE_FIELD = 0x7f;
+constexpr int KIND_SHIFT = 7;
+constexpr int DEPTH_SHIFT = 9;
+constexpr int SCORE_SHIFT = 16;
+constexpr int BOUND_SHIFT = 32;
+constexpr int GENERATION_SHIFT = 34;
+constexpr auto GENERATION_LIMIT = std::uint32_t{1} << (64 - GENERATION_SHIFT);
+static_assert(MAX_SQUARES <= SQUARE_FIELD && MAX_DEPTH <= 0x7f);
+
+struct TableRecord
+{
+    alignas(std::atomic_ref<hash_type>::required_alignment) hash_type data = 0;
+    alignas(std::atomic_ref<hash_type>::required_alignment) hash_type signature = 0;
+
+    TableEntry load(bool shared) const noexcept;
+    void write(const TableEntry & entry, bool shared) noexcept;
+}; /* end struct TableRecord */
+
+TableEntry TableRecord::load(bool shared) const noexcept
+{
+    const auto packed = shared ? std::atomic_ref<const hash_type>(data).load(std::memory_order_relaxed) : data;
+    const auto check = shared ? std::atomic_ref<const hash_type>(signature).load(std::memory_order_relaxed) : signature;
+    const auto square = packed & SQUARE_FIELD;
+    return {
+        .key = packed ^ check,
+        .action = {
+            .kind = static_cast<ActionKind>((packed >> KIND_SHIFT) & 3),
+            .square = square == SQUARE_FIELD ? PASS_SQUARE : static_cast<int>(square),
+        },
+        .generation = static_cast<std::uint32_t>(packed >> GENERATION_SHIFT),
+        .score = static_cast<std::int16_t>((packed >> SCORE_SHIFT) & 0xffff),
+        .depth = static_cast<std::int8_t>((packed >> DEPTH_SHIFT) & 0x7f),
+        .bound = static_cast<Bound>((packed >> BOUND_SHIFT) & 3),
+    };
+}
+
+void TableRecord::write(const TableEntry & entry, bool shared) noexcept
+{
+    const auto square = entry.action.square == PASS_SQUARE ? SQUARE_FIELD : static_cast<hash_type>(entry.action.square);
+    const auto packed = square |
+                        (static_cast<hash_type>(entry.action.kind) << KIND_SHIFT) |
+                        (static_cast<hash_type>(entry.depth) << DEPTH_SHIFT) |
+                        (static_cast<hash_type>(static_cast<std::uint16_t>(entry.score)) << SCORE_SHIFT) |
+                        (static_cast<hash_type>(entry.bound) << BOUND_SHIFT) |
+                        (static_cast<hash_type>(entry.generation) << GENERATION_SHIFT);
+    // A reader tests the full key reconstructed from both words. A mixed
+    // read during replacement normally misses instead of using the new data
+    // for the old position.
+    if (shared)
+    {
+        std::atomic_ref<hash_type>(data).store(packed, std::memory_order_relaxed);
+        std::atomic_ref<hash_type>(signature).store(entry.key ^ packed, std::memory_order_relaxed);
+    }
+    else
+    {
+        data = packed;
+        signature = entry.key ^ packed;
+    }
+}
+
 struct TableBucket
 {
-    TableEntry deep;
-    TableEntry recent;
+    TableRecord deep;
+    TableRecord recent;
 }; /* end struct TableBucket */
+
+struct FreeBuckets
+{
+    void operator()(TableBucket * buckets) const noexcept;
+}; /* end struct FreeBuckets */
+
+void FreeBuckets::operator()(TableBucket * buckets) const noexcept
+{
+    std::free(buckets);
+}
 
 std::size_t bucket_count(std::size_t megabytes)
 {
@@ -191,72 +266,85 @@ std::size_t bucket_count(std::size_t megabytes)
 class TranspositionTable
 {
 public:
-    explicit TranspositionTable(std::size_t hash_mb);
+    explicit TranspositionTable(std::size_t buckets);
     TranspositionTable(const TranspositionTable &) = delete;
     TranspositionTable(TranspositionTable &&) = delete;
     TranspositionTable & operator=(const TranspositionTable &) = delete;
     TranspositionTable & operator=(TranspositionTable &&) = delete;
     ~TranspositionTable() = default;
 
-    void begin_search();
+    void begin_search(bool shared);
     std::uint32_t generation() const noexcept { return m_generation; }
-    const TableEntry * find(hash_type key) const noexcept;
+    bool shared() const noexcept { return m_shared; }
+    std::optional<TableEntry> find(hash_type key) const noexcept;
     void store(hash_type key, Action action, int score, int depth, Bound bound) noexcept;
 
 private:
-    std::vector<TableBucket> m_buckets;
+    std::unique_ptr<TableBucket[], FreeBuckets> m_buckets;
+    std::size_t m_size;
     std::uint32_t m_generation = 0;
+    bool m_shared = false;
 }; /* end class TranspositionTable */
 
-TranspositionTable::TranspositionTable(std::size_t hash_mb)
-    : m_buckets(bucket_count(hash_mb))
+TranspositionTable::TranspositionTable(std::size_t buckets)
+    // Generation zero marks unused entries. Zeroed storage lets the allocator
+    // supply untouched pages lazily instead of writing the whole hash on go.
+    : m_buckets(static_cast<TableBucket *>(std::calloc(buckets, sizeof(TableBucket))))
+    , m_size(buckets)
 {
-}
-
-void TranspositionTable::begin_search()
-{
-    if (++m_generation == 0)
+    if (!m_buckets)
     {
-        std::ranges::fill(m_buckets, TableBucket{});
-        ++m_generation;
+        throw std::bad_alloc();
     }
 }
 
-const TableEntry * TranspositionTable::find(hash_type key) const noexcept
+void TranspositionTable::begin_search(bool shared)
 {
-    const auto & bucket = m_buckets[key % m_buckets.size()];
-    for (const auto * entry : {&bucket.deep, &bucket.recent})
+    m_shared = shared;
+    if (++m_generation == GENERATION_LIMIT)
     {
-        if (entry->key == key && entry->generation != 0)
+        std::fill_n(m_buckets.get(), m_size, TableBucket{});
+        m_generation = 1;
+    }
+}
+
+std::optional<TableEntry> TranspositionTable::find(hash_type key) const noexcept
+{
+    const auto & bucket = m_buckets[key % m_size];
+    for (const auto * record : {&bucket.deep, &bucket.recent})
+    {
+        const auto entry = record->load(m_shared);
+        if (entry.key == key && entry.generation != 0)
         {
             return entry;
         }
     }
-    return nullptr;
+    return std::nullopt;
 }
 
 void TranspositionTable::store(hash_type key, Action action, int score, int depth, Bound bound) noexcept
 {
-    auto & bucket = m_buckets[key % m_buckets.size()];
-    TableEntry * target = &bucket.recent;
-    if (bucket.deep.key == key ||
-        (bucket.recent.key != key && (bucket.deep.generation != m_generation || depth >= bucket.deep.depth)))
-    {
-        target = &bucket.deep;
-    }
-    if (target->key == key && target->generation == m_generation &&
-        (target->depth > depth || (target->depth == depth && target->bound == Bound::EXACT)))
+    auto & bucket = m_buckets[key % m_size];
+    const auto deep = bucket.deep.load(m_shared);
+    const auto recent = bucket.recent.load(m_shared);
+    const bool keep_deep = deep.key != key &&
+                           (recent.key == key || (deep.generation == m_generation && depth < deep.depth));
+    const auto & target = keep_deep ? recent : deep;
+    if (target.key == key && target.generation == m_generation &&
+        (target.depth > depth || (target.depth == depth && target.bound == Bound::EXACT)))
     {
         return;
     }
-    *target = {
-        .key = key,
-        .action = action,
-        .generation = m_generation,
-        .score = static_cast<std::int16_t>(score),
-        .depth = static_cast<std::int8_t>(depth),
-        .bound = bound,
-    };
+    auto & record = keep_deep ? bucket.recent : bucket.deep;
+    record.write({
+                     .key = key,
+                     .action = action,
+                     .generation = m_generation,
+                     .score = static_cast<std::int16_t>(score),
+                     .depth = static_cast<std::int8_t>(depth),
+                     .bound = bound,
+                 },
+                 m_shared);
 }
 
 int score_for_table(int score, int ply) noexcept
@@ -284,6 +372,17 @@ int terminal_score(const GameState & state, int seat, int ply) noexcept
         return 0;
     }
     return state.winner() == seat ? SEARCH_MATE_SCORE - ply : ply - SEARCH_MATE_SCORE;
+}
+
+int cost_adjusted_score(int score, int cost) noexcept
+{
+    return score < 0 && score > -SEARCH_MATE_THRESHOLD ? std::max(score - cost, 1 - SEARCH_MATE_THRESHOLD) : score;
+}
+
+int unadjusted_alpha(int alpha, int cost) noexcept
+{
+    // Find the greatest raw score whose adjusted score does not exceed alpha.
+    return alpha < 0 && alpha > -SEARCH_MATE_THRESHOLD ? std::min(alpha + cost, -1) : alpha;
 }
 
 int square_separation(int first, int second, int size) noexcept
@@ -315,7 +414,7 @@ int evaluate_two(const GameState & state, int ply)
             return own_distance <= other_distance ? score : -score;
         }
     }
-    return STEP_VALUE * (other_distance - own_distance) + WALL_VALUE[own_walls] - WALL_VALUE[other_walls] + TEMPO;
+    return STEP_VALUE * (other_distance - own_distance) + 2 * (WALL_VALUE[own_walls] - WALL_VALUE[other_walls]) + TEMPO;
 }
 
 int evaluate_four(const GameState & state, int seat)
@@ -441,6 +540,7 @@ struct OrderedMove
     int score = 0;
     bool preferred = true;
     bool quiet_wall = false;
+    std::uint16_t race_cost = 0;
 }; /* end struct OrderedMove */
 
 struct MoveList
@@ -596,13 +696,47 @@ void promote_move(MoveList & moves, Action action)
     std::rotate(ordered.begin(), chosen, chosen + 1);
 }
 
+class MoveTimer
+{
+public:
+    explicit MoveTimer(const SearchLimits & limits);
+    std::chrono::milliseconds elapsed() const;
+    bool hard_limit_reached() const { return m_hard.count() > 0 && elapsed() >= m_hard; }
+    bool soft_limit_reached() const { return m_soft.count() > 0 && elapsed() >= m_soft; }
+
+private:
+    clock_type::time_point m_started = clock_type::now();
+    std::chrono::milliseconds m_hard;
+    std::chrono::milliseconds m_soft;
+}; /* end class MoveTimer */
+
+MoveTimer::MoveTimer(const SearchLimits & limits)
+{
+    auto budget = limits.movetime;
+    if (limits.depth <= 0 && limits.nodes == 0 && budget.count() <= 0)
+    {
+        budget = DEFAULT_MOVE_TIME;
+    }
+    using namespace std::chrono_literals;
+    m_hard = budget > 1ms ? budget - std::clamp(budget / 20, 1ms, 20ms) : budget;
+    m_soft = m_hard - std::min(budget / 10, std::chrono::milliseconds(30));
+}
+
+std::chrono::milliseconds MoveTimer::elapsed() const
+{
+    return std::chrono::duration_cast<std::chrono::milliseconds>(clock_type::now() - m_started);
+}
+
 class SearchSession
 {
 public:
     SearchSession(const GameState & state,
-                  SearchLimits limits,
+                  const SearchLimits & limits,
+                  const MoveTimer & timer,
                   const std::atomic_bool & stop,
-                  TranspositionTable & table);
+                  TranspositionTable & table,
+                  unsigned worker = 0,
+                  std::stop_token stop_worker = {});
     SearchSession(const SearchSession &) = delete;
     SearchSession(SearchSession &&) = delete;
     SearchSession & operator=(const SearchSession &) = delete;
@@ -622,10 +756,12 @@ private:
     int search_iteration(int depth, int previous_score);
 
     const GameState & m_root;
-    SearchLimits m_limits;
+    const SearchLimits & m_limits;
+    const MoveTimer & m_timer;
     const std::atomic_bool & m_stop;
     TranspositionTable & m_table;
-    clock_type::time_point m_started = clock_type::now();
+    unsigned m_worker;
+    std::stop_token m_stop_worker;
     MoveList m_root_moves{};
     hash_type m_root_key = 0;
     std::uint64_t m_nodes = 0;
@@ -638,31 +774,77 @@ private:
 }; /* end class SearchSession */
 
 SearchSession::SearchSession(const GameState & state,
-                             SearchLimits limits,
+                             const SearchLimits & limits,
+                             const MoveTimer & timer,
                              const std::atomic_bool & stop,
-                             TranspositionTable & table)
+                             TranspositionTable & table,
+                             unsigned worker,
+                             std::stop_token stop_worker)
     : m_root(state)
     , m_limits(limits)
+    , m_timer(timer)
     , m_stop(stop)
     , m_table(table)
+    , m_worker(worker)
+    , m_stop_worker(std::move(stop_worker))
 {
-    if (m_limits.depth <= 0 && m_limits.nodes == 0 && m_limits.movetime.count() <= 0)
-    {
-        m_limits.movetime = DEFAULT_MOVE_TIME;
-    }
     m_killers.fill({PASS_SQUARE, PASS_SQUARE});
     m_root_moves = order_moves(state, true, m_history, m_killers[0]);
+    if (m_worker != 0)
+    {
+        // Keep the order of tactical groups and vary ties across helpers.
+        auto preferred = std::span(m_root_moves.moves).first(m_root_moves.preferred);
+        while (!preferred.empty())
+        {
+            const int score = preferred.front().score;
+            const auto next = std::ranges::find_if(preferred, [score](const auto & move)
+                                                   { return move.score != score; });
+            const auto count = next - preferred.begin();
+            std::rotate(preferred.begin(), preferred.begin() + (m_worker % count), next);
+            preferred = preferred.subspan(static_cast<std::size_t>(count));
+        }
+    }
     m_root_key = position_key(state);
-    m_table.begin_search();
+    const int seat = state.current_player();
+    if (state.config().players == 2)
+    {
+        const int other_walls = state.walls_remaining(1 - seat);
+        const int wall_deficit = 2 * (WALL_VALUE[other_walls] - WALL_VALUE[state.walls_remaining(seat)]);
+        // A long run of pawn moves makes the race on the current board a
+        // better guide to practical chances than still-unspent opposing walls.
+        const bool opponent_racing = other_walls == state.config().walls &&
+                                     state.ply() >= 2 * static_cast<std::uint64_t>(state.config().size);
+        const int cost = std::clamp(wall_deficit - (opponent_racing ? 0 : 4 * STEP_VALUE), 0, 4 * STEP_VALUE);
+        if (cost > 0)
+        {
+            // A search well behind on walls can defer threats beyond the horizon
+            // by retreating. Charge for losing race time on the current board.
+            PathMap map;
+            build_path_map(state, seat, false, map);
+            for (auto & move : std::span(m_root_moves.moves).first(m_root_moves.size))
+            {
+                if (move.action.kind == ActionKind::MOVE)
+                {
+                    if (pawn_move_distance(map, move.action.square) > map.distance)
+                    {
+                        move.race_cost = static_cast<std::uint16_t>(cost);
+                    }
+                }
+                else if (opponent_racing && move.action.kind != ActionKind::PASS && move.score <= 0)
+                {
+                    move.race_cost = static_cast<std::uint16_t>(cost / 2);
+                }
+            }
+        }
+    }
 }
 
 bool SearchSession::should_stop(bool check_time)
 {
     const bool check_clock = check_time || m_nodes % 64 == 0;
-    m_aborted = m_stop.load(std::memory_order_relaxed) ||
+    m_aborted = m_stop.load(std::memory_order_relaxed) || m_stop_worker.stop_requested() ||
                 (m_limits.nodes != 0 && m_nodes >= m_limits.nodes) ||
-                (check_clock && m_limits.movetime.count() > 0 &&
-                 std::chrono::duration_cast<std::chrono::milliseconds>(clock_type::now() - m_started) >= m_limits.movetime);
+                (check_clock && m_timer.hard_limit_reached());
     return m_aborted;
 }
 
@@ -743,17 +925,23 @@ int SearchSession::search_two(const GameState & state, hash_type key, int ply, i
 
     const int original_alpha = alpha;
     const auto hash = table_key(state, key);
-    const auto * entry = m_table.find(hash);
+    const auto entry = m_table.find(hash);
     std::optional<Action> tt_move;
-    if (entry != nullptr)
+    if (entry)
     {
         tt_move = entry->action;
-        if (beta == alpha + 1 && entry->generation == m_table.generation() && entry->depth >= depth)
+        if (entry->generation == m_table.generation() && entry->depth >= depth)
         {
+            const bool null_window = beta == alpha + 1;
             const int score = score_from_table(entry->score, ply);
-            if (entry->bound == Bound::EXACT ||
-                (entry->bound == Bound::LOWER && score >= beta) ||
-                (entry->bound == Bound::UPPER && score <= alpha))
+            if (ply == 0 && m_table.shared() && entry->bound == Bound::EXACT && state.is_legal(entry->action))
+            {
+                m_pv[0].push_back(entry->action);
+                return score;
+            }
+            if ((entry->bound == Bound::EXACT && (null_window || (m_table.shared() && ply > 0))) ||
+                (null_window && entry->bound == Bound::LOWER && score >= beta) ||
+                (null_window && entry->bound == Bound::UPPER && score <= alpha))
             {
                 return score;
             }
@@ -762,26 +950,36 @@ int SearchSession::search_two(const GameState & state, hash_type key, int ply, i
 
     int best = -INFINITY_SCORE;
     Action best_move{};
-    const auto visit = [&](Action action, bool reduce)
+    const auto visit = [&](Action action, int reduction, int cost)
     {
         auto child = state;
         child.apply(action);
         const auto next_key = child_key(state, action, key);
+        const auto search_child = [&](int child_depth, int lower, int upper)
+        {
+            if (cost == 0)
+            {
+                return -search_two(child, next_key, ply + 1, child_depth, -upper, -lower);
+            }
+            const int child_alpha = -unadjusted_alpha(upper - 1, cost) - 1;
+            const int child_beta = -unadjusted_alpha(lower, cost);
+            return cost_adjusted_score(-search_two(child, next_key, ply + 1, child_depth, child_alpha, child_beta), cost);
+        };
         int score;
         if (best == -INFINITY_SCORE)
         {
-            score = -search_two(child, next_key, ply + 1, depth - 1, -beta, -alpha);
+            score = search_child(depth - 1, alpha, beta);
         }
         else
         {
-            score = -search_two(child, next_key, ply + 1, depth - (reduce ? 2 : 1), -alpha - 1, -alpha);
-            if (reduce && score > alpha && !m_aborted)
+            score = search_child(depth - 1 - reduction, alpha, alpha + 1);
+            if (reduction > 0 && score > alpha && !m_aborted)
             {
-                score = -search_two(child, next_key, ply + 1, depth - 1, -alpha - 1, -alpha);
+                score = search_child(depth - 1, alpha, alpha + 1);
             }
             if (score > alpha && score < beta && !m_aborted)
             {
-                score = -search_two(child, next_key, ply + 1, depth - 1, -beta, -alpha);
+                score = search_child(depth - 1, alpha, beta);
             }
         }
         if (m_aborted)
@@ -806,10 +1004,16 @@ int SearchSession::search_two(const GameState & state, hash_type key, int ply, i
 
     // Deep transpositions often supply the cutoff move without generating walls.
     const bool tried_tt_move = ply > 0 && tt_move && state.is_legal(*tt_move);
-    if (!tried_tt_move || !visit(*tt_move, false))
+    if (!tried_tt_move || !visit(*tt_move, 0, 0))
     {
         auto moves = ply == 0 ? m_root_moves : order_moves(state, false, m_history, m_killers[ply]);
-        if (tt_move)
+        if (ply == 0 && m_worker != 0 && static_cast<unsigned>(depth) % 2 == m_worker % 2)
+        {
+            // Keep some helpers working on alternate root moves while the
+            // primary and other helpers search the transposition move first.
+            promote_move(moves, moves.moves[m_worker % moves.size].action);
+        }
+        else if (tt_move)
         {
             promote_move(moves, *tt_move);
         }
@@ -821,9 +1025,14 @@ int SearchSession::search_two(const GameState & state, hash_type key, int ply, i
                 break;
             }
             const auto & move = moves.moves[index];
-            const bool reduce = ply > 0 && depth >= 4 && index >= 8 && index < moves.preferred &&
-                                best > -SEARCH_MATE_THRESHOLD && move.quiet_wall;
-            if (visit(move.action, reduce))
+            int reduction = 0;
+            if (depth >= 3 && index >= 6 && best > -SEARCH_MATE_THRESHOLD && move.quiet_wall)
+            {
+                // A late wall that neither slows a shortest route nor affects a
+                // nearby pawn gets a full-depth search only if it raises alpha.
+                reduction = depth >= 5 && index >= 16 ? 2 : 1;
+            }
+            if (visit(move.action, reduction, move.race_cost))
             {
                 break;
             }
@@ -833,7 +1042,8 @@ int SearchSession::search_two(const GameState & state, hash_type key, int ply, i
     {
         return 0;
     }
-    if (!m_repeated[ply])
+    // The root has the same repetition history for every worker this turn.
+    if (!m_repeated[ply] || (ply == 0 && m_table.shared()))
     {
         const auto bound = best >= beta ? Bound::LOWER : (best <= original_alpha ? Bound::UPPER : Bound::EXACT);
         m_table.store(hash, best_move, score_for_table(best, ply), depth, bound);
@@ -916,26 +1126,41 @@ Action SearchSession::run(const std::function<void(const SearchInfo &)> & on_inf
     const int cap = m_root.config().players == MAX_PLAYERS ? 3 : MAX_DEPTH;
     const int max_depth = m_limits.depth > 0 ? std::min(m_limits.depth, cap) : cap;
     int score = 0;
-    for (int depth = 1; depth <= max_depth && !should_stop(true); ++depth)
+    int stable_depths = 0;
+    const int first_depth = std::min(1 + static_cast<int>(m_worker % 3), max_depth);
+    for (int depth = first_depth; depth <= max_depth && !should_stop(true); ++depth)
     {
+        // Give helpers different iteration schedules so they can seed the
+        // table ahead of the primary search and explore different move orders.
+        if (m_worker != 0 && depth > 1 && depth < max_depth &&
+            (static_cast<unsigned>(depth) + m_worker) % (2 + m_worker % 3) == 0)
+        {
+            continue;
+        }
         score = search_iteration(depth, score);
         if (m_aborted)
         {
             break;
         }
-        best = m_pv[0][0];
+        const auto next = m_pv[0][0];
+        stable_depths = next == best ? stable_depths + 1 : 0;
+        best = next;
         if (on_info)
         {
             on_info({
                 .depth = depth,
                 .score = score,
                 .nodes = m_nodes,
-                .time = std::chrono::duration_cast<std::chrono::milliseconds>(clock_type::now() - m_started),
+                .time = m_timer.elapsed(),
                 .pv = m_pv[0],
             });
         }
         const int distance = SEARCH_MATE_SCORE - std::abs(score);
         if (std::abs(score) >= SEARCH_MATE_THRESHOLD && distance <= depth)
+        {
+            break;
+        }
+        if (stable_depths >= 2 && m_timer.soft_limit_reached())
         {
             break;
         }
@@ -949,7 +1174,7 @@ namespace quoridor
 {
 
 Searcher::Searcher(std::size_t hash_mb)
-    : m_table(std::make_unique<detail::TranspositionTable>(hash_mb))
+    : m_bucket_count(detail::bucket_count(hash_mb))
 {
 }
 
@@ -962,7 +1187,65 @@ Action Searcher::search(const GameState & state,
                         const std::atomic_bool & stop,
                         const std::function<void(const SearchInfo &)> & on_info)
 {
-    return detail::SearchSession(state, limits, stop, *m_table).run(on_info);
+    const detail::MoveTimer timer(limits);
+    if (!m_table)
+    {
+        m_table = std::make_unique<detail::TranspositionTable>(m_bucket_count);
+    }
+    // Node limits apply to the whole search. Four-player search does not use
+    // the transposition table that lets independent workers share their work.
+    const unsigned threads = limits.nodes == 0 && state.config().players == 2 ? std::clamp(limits.threads, 1U, SEARCH_MAX_THREADS) : 1;
+    m_table->begin_search(threads > 1);
+    if (threads == 1 || stop.load(std::memory_order_relaxed) || timer.hard_limit_reached())
+    {
+        return detail::SearchSession(state, limits, timer, stop, *m_table).run(on_info);
+    }
+
+    std::vector<SearchInfo> helper_results(threads - 1);
+    std::vector<std::jthread> helpers;
+    helpers.reserve(helper_results.size());
+    for (unsigned worker = 1; worker < threads && !timer.hard_limit_reached(); ++worker)
+    {
+        try
+        {
+            helpers.emplace_back(
+                [&, worker](std::stop_token cancelled)
+                {
+                    auto & result = helper_results[worker - 1];
+                    detail::SearchSession(state, limits, timer, stop, *m_table, worker, std::move(cancelled)).run([&result](const SearchInfo & info)
+                                                                                                                  { result = info; });
+                });
+        }
+        catch (const std::system_error &)
+        {
+            break;
+        }
+    }
+    SearchInfo primary;
+    const auto best = detail::SearchSession(state, limits, timer, stop, *m_table).run([&](const SearchInfo & info)
+                                                                                      {
+            primary = info;
+            if (on_info)
+            {
+                on_info(info);
+            } });
+    for (auto & helper : helpers)
+    {
+        helper.request_stop();
+    }
+    helpers.clear();
+    const auto deepest = std::ranges::max_element(helper_results, {}, &SearchInfo::depth);
+    if (deepest->depth > primary.depth)
+    {
+        if (on_info)
+        {
+            deepest->nodes += primary.nodes;
+            deepest->time = timer.elapsed();
+            on_info(*deepest);
+        }
+        return deepest->pv[0];
+    }
+    return best;
 }
 
 } /* end namespace quoridor */

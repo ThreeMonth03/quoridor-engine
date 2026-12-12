@@ -3,6 +3,7 @@
 #include <quoridor/search/search.hpp>
 #include <quoridor/rules/state.hpp>
 #include <gtest/gtest.h>
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -11,6 +12,7 @@
 #include <iostream>
 #include <random>
 #include <string>
+#include <thread>
 #include <utility>
 
 namespace quoridor
@@ -57,9 +59,9 @@ std::pair<GameState, std::string> random_opening(std::mt19937::result_type seed)
     return {state, record};
 }
 
-GameResult play_game(GameState state, const std::string & opening, int search_seat, std::mt19937::result_type seed)
+GameResult play_game(GameState state, const std::string & opening, int search_seat, std::mt19937::result_type seed, unsigned threads)
 {
-    Searcher searcher;
+    Searcher searcher(256);
     const std::atomic_bool stop{false};
     std::mt19937 random(seed);
     GameResult result;
@@ -72,7 +74,7 @@ GameResult play_game(GameState state, const std::string & opening, int search_se
             const auto record_depth = [&depth](const SearchInfo & info)
             { depth = info.depth; };
             const auto start = std::chrono::steady_clock::now();
-            const Action action = searcher.search(state, {.movetime = MOVE_TIME}, stop, record_depth);
+            const Action action = searcher.search(state, {.movetime = MOVE_TIME, .threads = threads}, stop, record_depth);
             result.search_time += std::chrono::steady_clock::now() - start;
             result.depth_sum += depth;
             ++result.search_moves;
@@ -93,16 +95,27 @@ GameResult play_game(GameState state, const std::string & opening, int search_se
 // Run explicitly with --gtest_also_run_disabled_tests for the one-second match.
 TEST(SearchStrength, DISABLED_OneSecondAgainstGreedy)
 {
-    std::array<std::future<std::array<GameResult, 2>>, OPENINGS> matches;
-    for (std::size_t index = 0; index < matches.size(); ++index)
+    const auto hardware = std::max(1U, std::thread::hardware_concurrency());
+    const auto threads = std::min(8U, hardware);
+    const auto concurrent_pairs = std::clamp(hardware / threads, 1U, 2U);
+    std::array<std::array<GameResult, 2>, OPENINGS> matches;
+    std::array<std::future<void>, 2> workers;
+    for (unsigned worker = 0; worker < concurrent_pairs; ++worker)
     {
-        const auto seed = static_cast<std::mt19937::result_type>(index);
-        const auto play_pair = [seed]
+        const auto play_pairs = [&, worker]
         {
-            const auto [state, record] = random_opening(seed);
-            return std::array{play_game(state, record, 0, seed), play_game(state, record, 1, seed)};
+            for (std::size_t index = worker; index < matches.size(); index += concurrent_pairs)
+            {
+                const auto seed = static_cast<std::mt19937::result_type>(index);
+                const auto [state, record] = random_opening(seed);
+                matches[index] = {play_game(state, record, 0, seed, threads), play_game(state, record, 1, seed, threads)};
+            }
         };
-        matches[index] = std::async(std::launch::async, play_pair);
+        workers[worker] = std::async(std::launch::async, play_pairs);
+    }
+    for (unsigned worker = 0; worker < concurrent_pairs; ++worker)
+    {
+        workers[worker].get();
     }
 
     int wins = 0;
@@ -112,7 +125,7 @@ TEST(SearchStrength, DISABLED_OneSecondAgainstGreedy)
     std::chrono::duration<double, std::milli> search_time{};
     for (std::size_t index = 0; index < matches.size(); ++index)
     {
-        const auto pair = matches[index].get();
+        const auto & pair = matches[index];
         for (std::size_t seat = 0; seat < pair.size(); ++seat)
         {
             const auto & result = pair[seat];
@@ -134,7 +147,7 @@ TEST(SearchStrength, DISABLED_OneSecondAgainstGreedy)
     std::cout << games << " games, " << wins << " wins, " << draws << " draws, " << games - wins - draws
               << " losses, " << search_time.count() / search_moves << " ms per search move, mean depth "
               << static_cast<double>(depth_sum) / search_moves << '\n';
-    EXPECT_GE(wins, 19);
+    EXPECT_EQ(wins, games);
 }
 
 } /* end namespace */

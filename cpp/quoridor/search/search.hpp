@@ -21,12 +21,14 @@ class TranspositionTable;
 
 inline constexpr int SEARCH_MATE_SCORE = 30000;
 inline constexpr int SEARCH_MATE_THRESHOLD = 29000;
+inline constexpr unsigned SEARCH_MAX_THREADS = 64;
 
 struct SearchLimits
 {
     int depth = 0;
     std::uint64_t nodes = 0;
     std::chrono::milliseconds movetime{0};
+    unsigned threads = 1;
 }; /* end struct SearchLimits */
 
 struct SearchInfo
@@ -56,6 +58,7 @@ public:
                   const std::function<void(const SearchInfo &)> & on_info = {});
 
 private:
+    std::size_t m_bucket_count;
     std::unique_ptr<detail::TranspositionTable> m_table;
 }; /* end class Searcher */
 
