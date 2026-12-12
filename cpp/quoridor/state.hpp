@@ -28,7 +28,13 @@ public:
     bool is_terminal() const noexcept;
     int pawn_square(int player) const;
     int walls_remaining(int player) const;
+    const detail::edge_masks_type & open_edges() const noexcept { return m_open_edges; }
+    const detail::WallAnchors & placed_walls() const noexcept { return m_walls; }
+    // Return the goal squares of a valid seat.
+    detail::bitboard_type goals(int player) const noexcept;
 
+    // Generate legal pawn destinations, excluding wall placements and passes.
+    void legal_pawn_actions(ActionList & actions) const noexcept;
     // Generate all legal actions into reusable storage.
     void legal_actions(ActionList & actions) const noexcept;
     // Generate the same actions, checking every candidate wall by flood fill.
@@ -47,7 +53,6 @@ private:
 
     using player_paths_type = std::array<detail::EdgeSet, 4>;
 
-    detail::bitboard_type goals(int player) const noexcept;
     detail::bitboard_type pawn_moves() const noexcept;
     detail::WallAnchors available_wall_anchors() const noexcept;
     bool keeps_paths(detail::EdgeSet blocked, const player_paths_type * paths) const noexcept;

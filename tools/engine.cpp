@@ -1,0 +1,20 @@
+#include <quoridor/qtp.hpp>
+#include <iostream>
+#include <string>
+#include <thread>
+
+int main()
+{
+    quoridor::QtpSession session(std::cout);
+    std::thread reader(
+        [&session]
+        {
+            std::string line;
+            while (std::getline(std::cin, line) && session.submit(line))
+            {
+            }
+            session.finish_input();
+        });
+    session.run();
+    reader.join();
+}
