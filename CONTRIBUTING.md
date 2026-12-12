@@ -47,7 +47,7 @@ pawn moves of P0 → [b2, b3, c1, d2, d3]
 
 ### Scope and coordination
 Owner: claude-coordinator
-Writes: cpp/quoridor/state.cpp and its gtests
+Writes: cpp/quoridor/rules/state.cpp and its gtests
 Interface: docs/RULES.md section "Pawn moves" (unchanged)
 Depends on: None
 Resources: CPU
@@ -108,8 +108,9 @@ The engine needs a fast, verified rules core before any search or training.
 
 ## Method
 ```text
-cpp/quoridor/state.{hpp,cpp}  bitboard state, move generation, BFS legality
-gtests/test_state.cpp         hand-built positions and perft counts
+cpp/quoridor/rules/state.{hpp,cpp}  bitboard state, move generation, BFS legality
+gtests/test_rules_state.cpp         hand-built positions
+gtests/test_rules_perft.cpp         perft counts
 ```
 
 ## Results

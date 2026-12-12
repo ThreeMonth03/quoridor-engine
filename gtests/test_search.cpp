@@ -1,7 +1,7 @@
-#include <quoridor/notation.hpp>
-#include <quoridor/players.hpp>
-#include <quoridor/search.hpp>
-#include <quoridor/state.hpp>
+#include <quoridor/rules/notation.hpp>
+#include <quoridor/search/players.hpp>
+#include <quoridor/search/search.hpp>
+#include <quoridor/rules/state.hpp>
 
 #include <gtest/gtest.h>
 

@@ -1,6 +1,7 @@
 # Build trees
 /build/
 /build-*/
+# Native build products, including the quoridor/_core extension
 *.so
 *.o
 *.a

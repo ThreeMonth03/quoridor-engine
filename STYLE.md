@@ -1,17 +1,19 @@
 # Code and documentation style
 
 These conventions make the project easier to maintain and hand off. Follow
-`.editorconfig`, `.clang-format`, `.clang-tidy`, `ruff.toml`, the pinned tool
-versions, and CI for mechanical rules. Assess responsibility boundaries, naming, and clarity during review.
+`.editorconfig`, `.clang-format`, `.clang-tidy`, the Ruff settings in
+`pyproject.toml`, the pinned tool versions, and CI for mechanical rules.
+Assess responsibility boundaries, naming, and clarity during review.
 Read nearby code before editing and leave unrelated files as they are.
 
 ## Files and directories
 
 - Organize directories by domain. Name each file for its responsibility
   within its directory and omit the parent directory prefix. Examples include
-  `cpp/quoridor/state.hpp` and `quoridor/reference/rules.py`.
+  `cpp/quoridor/rules/state.hpp` and `quoridor/reference/rules.py`.
 - Put C++ tests in `gtests/` and Python tests in `tests/`. Keep the `test_`
-  prefix used for discovery.
+  prefix used for discovery. Name C++ tests by layer, for example
+  `gtests/test_rules_state.cpp`.
 - Use UTF-8, LF line endings, and four spaces for indentation. Do not use
   tabs except in the Makefile. `.editorconfig` records these settings for
   every editor, so source files carry no vim modelines. Use only ASCII in
@@ -23,7 +25,11 @@ Read nearby code before editing and leave unrelated files as they are.
 These conventions follow [SOLVCON STYLE.md](https://github.com/solvcon/solvcon/blob/master/STYLE.md).
 
 - Use C++20 and `#pragma once` in headers. Always use angle brackets for
-  includes, as in `#include <quoridor/state.hpp>`.
+  includes, as in `#include <quoridor/rules/state.hpp>`.
+- Keep dependency direction from QTP to search to rules. QTP can also
+  use rules directly. The Python wrappers can use rules and search, and
+  executable entry points live in `cpp/binary/`. `make lint` runs
+  `contrib/lint/check_layers.py` to check direct includes.
 - Put all code in the `quoridor` namespace and implementation details in
   `quoridor::detail`. Restrict `using namespace` to function scope and never
   use `using namespace std;`.
@@ -62,10 +68,10 @@ These conventions follow [SOLVCON STYLE.md](https://github.com/solvcon/solvcon/b
   file, or generic utility module for every helper.
 - Prioritize type annotations on cross-module interfaces and important state.
 
-Lint with `ruff.toml`, which enables `E4`, `E7`, `E9`, `F`, `E501`, `B`,
-import order (`I`), naming (`N`), modern syntax for Python 3.12 (`UP`) and
-McCabe complexity at a limit of 10 (`C901`). When code exceeds the limit,
-split it by responsibility. Do not add `noqa` or broad rule exclusions.
+The Ruff settings in `pyproject.toml` enable `E4`, `E7`, `E9`, `F`, `E501`,
+`B`, import order (`I`), naming (`N`), modern syntax for Python 3.12 (`UP`)
+and McCabe complexity at a limit of 10 (`C901`). When code exceeds the
+limit, split it by responsibility. Do not add `noqa` or broad rule exclusions.
 
 ## Comments and docstrings
 
