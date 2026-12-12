@@ -1,0 +1,21 @@
+[game]
+size = 9
+players = 2
+walls = 10
+max_plies = 200
+
+[arena]
+games = 8
+seed = 23
+opening_plies = 4
+anchor = "reference-greedy"
+
+[[engines]]
+name = "gorisanson-quoridor-ai"
+command = ["node", "contrib/external/gorisanson_qtp.js"]
+options = { player = "search", simulations = 2500 }
+
+[[engines]]
+name = "reference-greedy"
+command = ["{python}", "-m", "quoridor.reference.engine"]
+options = { player = "greedy" }
