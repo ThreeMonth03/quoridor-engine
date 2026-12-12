@@ -44,6 +44,31 @@ target_include_directories(quoridor_core PUBLIC cpp)
 target_compile_features(quoridor_core PUBLIC cxx_std_20)
 set_target_properties(quoridor_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
+find_package(Python COMPONENTS Interpreter Development.Module QUIET)
+if(Python_FOUND)
+    execute_process(
+        COMMAND "${Python_EXECUTABLE}" -m pybind11 --cmakedir
+        OUTPUT_VARIABLE QUORIDOR_PYBIND11_CMAKE_DIR
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET
+    )
+    find_package(pybind11 CONFIG QUIET HINTS "${QUORIDOR_PYBIND11_CMAKE_DIR}")
+endif()
+option(QUORIDOR_BUILD_PYTHON "Build the Python bindings" ${pybind11_FOUND})
+
+if(QUORIDOR_BUILD_PYTHON)
+    if(NOT Python_FOUND OR NOT pybind11_FOUND)
+        message(FATAL_ERROR "QUORIDOR_BUILD_PYTHON requires Python development files and pybind11")
+    endif()
+    set(QUORIDOR_PYTHON_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/quoridor"
+        CACHE PATH "Output directory for the quoridor._core extension")
+    pybind11_add_module(_core cpp/quoridor/python/bindings.cpp)
+    target_link_libraries(_core PRIVATE quoridor_core)
+    set_target_properties(_core PROPERTIES
+        LIBRARY_OUTPUT_DIRECTORY "${QUORIDOR_PYTHON_OUTPUT_DIR}"
+    )
+endif()
+
 add_executable(quoridor_perft tools/perft.cpp)
 target_link_libraries(quoridor_perft PRIVATE quoridor_core)
 set_target_properties(quoridor_perft PROPERTIES

@@ -15,7 +15,9 @@ TIDY_FILES = $(shell find cpp tools -type f -name '*.cpp' | sort)
 .PHONY: build gtest pytest test lint format tidy asan perft
 
 build:
-	$(CMAKE) --preset release $(GTEST_OVERRIDE)
+	$(CMAKE) --preset release $(GTEST_OVERRIDE) \
+		-DPython_EXECUTABLE="$(shell $(PYTHON) -c 'import sys; print(sys.executable)')" \
+		-DQUORIDOR_PYTHON_OUTPUT_DIR="$(CURDIR)/quoridor"
 	+$(CMAKE) --build --preset release
 
 gtest: build
@@ -24,7 +26,8 @@ gtest: build
 pytest:
 	$(PYTHON) -m pytest -q
 
-test: gtest pytest
+test: gtest
+	+$(MAKE) pytest
 
 lint:
 	$(CLANG_FORMAT) --dry-run -Werror $(CPP_FILES)
