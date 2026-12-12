@@ -1,5 +1,6 @@
 """Exercise the Python batch protocol and native self-play targets."""
 
+from threading import Event, Thread
 from time import sleep
 
 import pytest
@@ -24,9 +25,10 @@ def uniform(features, mask):
     return logits, values
 
 
-def play_pool(pool, size, evaluator, width=8):
+def play_pool(pool, size, evaluator, width=8, *, results=False):
     features, mask = batch_buffers(size, width)
-    sizes, samples = [], []
+    drain = pool.take_results if results else pool.take_samples
+    sizes, finished = [], []
     while not pool.done():
         count = pool.collect(features, mask)
         if count:
@@ -34,10 +36,10 @@ def play_pool(pool, size, evaluator, width=8):
             pool.submit(*evaluator(features[:count], mask[:count]))
         else:
             assert pool.done()
-        samples.extend(pool.take_samples())
+        finished.extend(drain())
     assert pool.collect(features, mask) == 0
-    assert pool.take_samples() == []
-    return sizes, samples
+    assert drain() == []
+    return sizes, finished
 
 
 def test_pool_rejects_bad_buffers_and_can_retry_invalid_submission():
@@ -110,20 +112,60 @@ def test_self_play_samples_replay_in_the_canonical_frame():
                     break
         return logits, values
 
-    sizes, samples = play_pool(pool, 3, scripted)
+    sizes, results = play_pool(pool, 3, scripted, results=True)
     assert sizes[0] == 3
-    assert len(samples) == 6
-    for index, sample in enumerate(samples):
-        state, planes, mask, action = expected[index % len(expected)]
-        assert sample["full_search"] and sample["players"] == 2
-        np.testing.assert_array_equal(sample["features"], planes)
-        np.testing.assert_array_equal(sample["legal_mask"], mask)
-        policy = np.zeros_like(mask, dtype=np.float32)
-        policy[state.action_index(action)] = 1
-        np.testing.assert_array_equal(sample["policy"], policy)
-        assert sample["value_category"] == _core.value_index(
-            state, game.winner
-        )
+    assert sorted(result["game_id"] for result in results) == [0, 1, 2]
+    for result in results:
+        assert result["plies"] == game.ply
+        assert result["winner"] == game.winner
+        for sample, position in zip(result["samples"], expected, strict=True):
+            state, planes, mask, action = position
+            assert sample["game_id"] == result["game_id"]
+            assert sample["ply"] == state.ply
+            assert sample["full_search"] and sample["players"] == 2
+            np.testing.assert_array_equal(sample["features"], planes)
+            np.testing.assert_array_equal(sample["legal_mask"], mask)
+            policy = np.zeros_like(mask, dtype=np.float32)
+            policy[state.action_index(action)] = 1
+            np.testing.assert_array_equal(sample["policy"], policy)
+            assert sample["value_category"] == _core.value_index(
+                state, game.winner
+            )
+    assert pool.take_samples() == []
+
+
+def test_fast_only_results_are_drained_in_completion_order():
+    config = _core.SelfPlayConfig(
+        size=3, walls=0, max_plies=3, full_visits=1, full_probability=0
+    )
+    pool = _core.SelfPlayPool(config, games=2, seed=3)
+    initial = _core.GameState(3, 2, 0, 3)
+    game_zero = initial.copy()
+    game_zero.apply("a1")
+    game_one = initial.copy()
+    game_one.apply("b2")
+    initial_features = initial.features()
+    replies = [(game_zero, "c3"), (game_one, "b1")]
+    reply_priors = [
+        (state.features(), state.action_index(move)) for state, move in replies
+    ]
+
+    def scripted(features, mask):
+        logits, values = uniform(features, mask)
+        for row, planes in enumerate(features):
+            if np.array_equal(planes, initial_features):
+                move = ("a1", "b2")[row]
+                logits[row, initial.action_index(move)] = 100
+            for reply_features, index in reply_priors:
+                if np.array_equal(planes, reply_features):
+                    logits[row, index] = 100
+        return logits, values
+
+    _, results = play_pool(pool, 3, scripted, width=2, results=True)
+    assert results == [
+        {"game_id": 1, "plies": 2, "winner": 1, "samples": []},
+        {"game_id": 0, "plies": 3, "winner": None, "samples": []},
+    ]
 
 
 def test_seeded_playout_caps_record_only_full_searches():
@@ -148,6 +190,8 @@ def test_seeded_playout_caps_record_only_full_searches():
         assert left["value_category"] == right["value_category"] == 4
         assert left["players"] == right["players"] == 4
         assert left["full_search"] and right["full_search"]
+        assert left["game_id"] == right["game_id"]
+        assert left["ply"] == right["ply"] == 0
         for field in ("features", "legal_mask", "policy"):
             np.testing.assert_array_equal(left[field], right[field])
         assert not left["policy"][left["legal_mask"] == 0].any()
@@ -181,9 +225,112 @@ def test_search_supports_visits_and_time_and_snapshots_the_state():
         sleep(0.02)
         return logits, values
 
-    action, counts, _, pv = _core.search(state, slow, time_ms=1)
-    assert action == "c4"
-    assert pv == ["c4"]
-    assert not counts.any()
+    for limits in ({}, {"simulations": 21, "depth": 3}):
+        action, counts, _, pv = _core.search(state, slow, time_ms=1, **limits)
+        assert action == "c4"
+        assert pv == ["c4"]
+        assert not counts.any()
+
+
+@pytest.mark.parametrize(
+    "limits",
+    [{}, {"simulations": 0, "depth": 1}, {"time_ms": -1}, {"depth": 0}],
+)
+def test_search_requires_a_limit_or_stop_and_rejects_nonpositive_limits(
+    limits,
+):
     with pytest.raises(ValueError, match="positive"):
-        _core.search(state, evaluator, simulations=21, time_ms=1)
+        _core.search(_core.GameState(5, 2, 0), uniform, **limits)
+
+
+def test_search_depth_does_not_count_plies_already_played():
+    state = _core.GameState(5, 2, 0)
+    state.apply("c2")
+    reports = []
+    action, counts, _, pv = _core.search(
+        state, uniform, depth=3, on_progress=reports.append
+    )
+    assert action in state.legal_actions()
+    assert reports[-1]["depth"] == 3
+    assert reports[-1]["visits"] == counts.sum() >= len(pv)
+
+
+def test_stop_from_another_thread_finishes_the_in_flight_batch():
+    state = _core.GameState(5, 2, 2)
+    stop = _core.SearchStop()
+    batch_started, stop_set = Event(), Event()
+    batch_sizes = []
+
+    def evaluator(features, mask):
+        batch_sizes.append(len(features))
+        if len(batch_sizes) == 2:
+            batch_started.set()
+            assert stop_set.wait(5)
+        assert len(batch_sizes) <= 2
+        return uniform(features, mask)
+
+    def request_stop():
+        if batch_started.wait(5):
+            stop.set()
+            stop_set.set()
+
+    assert not stop.is_set()
+    thread = Thread(target=request_stop)
+    thread.start()
+    try:
+        action, counts, _, pv = _core.search(
+            state, evaluator, batch_size=4, stop=stop
+        )
+    finally:
+        thread.join(5)
+    assert stop.is_set()
+    assert batch_sizes == [1, 4]
+    assert counts.sum() == 4
+    assert action == pv[0] and action in state.legal_actions()
+    stop.clear()
+    assert not stop.is_set()
+
+
+def test_preset_stop_returns_the_highest_prior_legal_action():
+    state = _core.GameState(5, 2, 2)
+    stop = _core.SearchStop()
+    stop.set()
+
+    def evaluator(features, mask):
+        logits, values = uniform(features, mask)
+        logits[0, state.action_index("c2")] = 100
+        return logits, values
+
+    action, counts, _, pv = _core.search(state, evaluator, stop=stop)
+    assert action == "c2"
+    assert not counts.any()
+    assert pv == [action]
+
+
+def test_search_progress_respects_cadence_and_reports_the_final_result():
+    state = _core.GameState(5, 2, 0)
+    reports = []
+    interval = 20
+
+    def evaluator(features, mask):
+        sleep(0.012)
+        return uniform(features, mask)
+
+    _, counts, values, pv = _core.search(
+        state,
+        evaluator,
+        simulations=12,
+        batch_size=1,
+        on_progress=reports.append,
+        progress_ms=interval,
+    )
+    times = [report["time_ms"] for report in reports]
+    visits = [report["visits"] for report in reports]
+    assert len(reports) >= 3
+    assert times == sorted(times) and times[0] >= interval
+    periodic_pairs = zip(times[:-2], times[1:-1], strict=True)
+    assert all(end - start >= interval for start, end in periodic_pairs)
+    assert visits == sorted(visits) and visits[-1] == counts.sum() == 12
+    assert reports[-1]["pv"] == pv
+    np.testing.assert_array_equal(reports[-1]["value"], values)
+    assert all(report["depth"] >= len(report["pv"]) for report in reports)

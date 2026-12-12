@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <numeric>
 
 namespace quoridor
@@ -37,7 +38,7 @@ TEST(SelfPlayPool, FinishesGamesAcrossPartialBatchesAndLabelsDraws)
         probs[row * nn::VALUE_CATEGORIES + draw] = 1.0F;
     }
 
-    int samples = 0;
+    std::array<bool, GAMES> finished{};
     for (int batch = 0; batch < GAMES * PLIES * (config.full_visits + 1) && !pool.done(); ++batch)
     {
         const auto count = pool.collect(features, masks);
@@ -45,25 +46,38 @@ TEST(SelfPlayPool, FinishesGamesAcrossPartialBatchesAndLabelsDraws)
         {
             pool.submit(std::span(logits).first(count * POLICY_LENGTH), std::span(probs).first(count * nn::VALUE_CATEGORIES));
         }
-        for (const auto & sample : pool.take_samples())
+        for (const auto & result : pool.take_results())
         {
-            ++samples;
-            EXPECT_EQ(sample.value_category, draw);
-            EXPECT_EQ(sample.players, config.game.players);
-            EXPECT_TRUE(sample.full_search);
-            EXPECT_NEAR(std::accumulate(sample.policy.begin(), sample.policy.end(), 0.0F), 1.0F, 1e-6F);
-            for (int index = 0; index < POLICY_LENGTH; ++index)
+            ASSERT_GE(result.game_id, 0);
+            ASSERT_LT(result.game_id, GAMES);
+            EXPECT_FALSE(finished[result.game_id]);
+            finished[result.game_id] = true;
+            EXPECT_EQ(result.plies, PLIES);
+            EXPECT_FALSE(result.winner);
+            ASSERT_EQ(result.samples.size(), PLIES);
+            for (std::size_t ply = 0; ply < result.samples.size(); ++ply)
             {
-                if (sample.legal_mask[index] == 0)
+                const auto & sample = result.samples[ply];
+                EXPECT_EQ(sample.game_id, result.game_id);
+                EXPECT_EQ(sample.ply, ply);
+                EXPECT_EQ(sample.value_category, draw);
+                EXPECT_EQ(sample.players, config.game.players);
+                EXPECT_TRUE(sample.full_search);
+                EXPECT_NEAR(std::accumulate(sample.policy.begin(), sample.policy.end(), 0.0F), 1.0F, 1e-6F);
+                for (int index = 0; index < POLICY_LENGTH; ++index)
                 {
-                    EXPECT_FLOAT_EQ(sample.policy[index], 0.0F);
+                    if (sample.legal_mask[index] == 0)
+                    {
+                        EXPECT_FLOAT_EQ(sample.policy[index], 0.0F);
+                    }
                 }
             }
         }
     }
     EXPECT_TRUE(pool.done());
-    EXPECT_EQ(samples, GAMES * PLIES);
+    EXPECT_EQ(std::ranges::count(finished, true), GAMES);
     EXPECT_EQ(pool.collect(features, masks), 0U);
+    EXPECT_TRUE(pool.take_results().empty());
     EXPECT_TRUE(pool.take_samples().empty());
 }
 

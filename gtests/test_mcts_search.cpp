@@ -259,5 +259,75 @@ TEST(MctsSearch, SearchesAForcedPassWhenAllLogitsAreNegativeInfinity)
     EXPECT_EQ(result.best_action, parse_action("pass", 3));
 }
 
+TEST(MctsSearch, CombinedLimitsStopAtVisitsOrDepthWithoutOvershooting)
+{
+    using namespace std::chrono_literals;
+    const auto state = GameState::initial({.size = 5, .players = 2, .walls = 2});
+    const mcts::evaluator_type evaluate = [](const auto & batch, auto logits, auto probs)
+    {
+        std::ranges::fill(logits, 0.0F);
+        std::ranges::fill(probs, 0.0F);
+        for (std::size_t row = 0; row < batch.states.size(); ++row)
+        {
+            probs[row * nn::VALUE_CATEGORIES + nn::value_index(batch.states[row], -1)] = 1.0F;
+        }
+    };
+    for (const int depth : {1, 4})
+    {
+        int progress_calls = 0;
+        const int expected_visits = depth == 1 ? 1 : 7;
+        const auto result = mcts::search(state, {.visits = 7, .time = 1h, .depth = depth, .progress_interval = 1h}, evaluate, {}, [&](const auto & progress)
+                                         {
+                                             ++progress_calls;
+                                             EXPECT_EQ(progress.visits, expected_visits);
+                                             EXPECT_EQ(progress.depth, 1); });
+        EXPECT_EQ(progress_calls, 1);
+        expect_legal_result(state, result, expected_visits);
+    }
+
+    const auto draw_in_one = GameState::initial({.size = 5, .players = 2, .walls = 0, .max_plies = 1});
+    expect_legal_result(draw_in_one, mcts::search(draw_in_one, {.depth = 3}, evaluate), 1);
+    expect_legal_result(draw_in_one, mcts::search(draw_in_one, {.visits = 4, .depth = 3}, evaluate), 4);
+}
+
+TEST(MctsSearch, DepthOnlySearchContinuesPastAShallowTerminalLeaf)
+{
+    auto state = GameState::initial({.size = 3, .players = 2, .walls = 0});
+    for (const auto move : {"a1", "c3", "a2", "b3"})
+    {
+        state.apply_checked(parse_action(move, 3));
+    }
+    const auto win = nn::action_to_index(state, parse_action("a3", 3));
+    const mcts::evaluator_type evaluate = [win](const auto & batch, auto logits, auto probs)
+    {
+        std::ranges::fill(logits, 0.0F);
+        std::ranges::fill(probs, 0.0F);
+        for (std::size_t row = 0; row < batch.states.size(); ++row)
+        {
+            const auto & leaf = batch.states[row];
+            probs[row * nn::VALUE_CATEGORIES + nn::value_index(leaf, -1)] = 1.0F;
+            if (leaf.ply() == 4)
+            {
+                std::ranges::fill(logits, -std::numeric_limits<float>::infinity());
+                logits[win] = 0.0F;
+            }
+        }
+    };
+    mcts::SearchStop stop;
+    int depth = -1;
+    int visits = -1;
+    const auto result = mcts::search(state, {.depth = 2, .stop = &stop, .progress_interval = std::chrono::milliseconds(1)}, evaluate, {}, [&](const auto & progress)
+                                     {
+                                         depth = progress.depth;
+                                         visits = progress.visits;
+                                         if (visits > 10)
+                                         {
+                                             stop.set();
+                                         } });
+    EXPECT_EQ(depth, 2);
+    EXPECT_EQ(result.visit_counts[win], 1);
+    expect_legal_result(state, result, visits);
+}
+
 } /* end anonymous namespace */
 } /* end namespace quoridor */

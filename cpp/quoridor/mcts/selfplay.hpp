@@ -27,7 +27,17 @@ struct SelfPlaySample
     int value_category = -1;
     int players = 0;
     bool full_search = true;
+    int game_id = 0;
+    std::uint64_t ply = 0;
 }; /* end struct SelfPlaySample */
+
+struct SelfPlayResult
+{
+    int game_id;
+    std::uint64_t plies;
+    std::optional<int> winner;
+    std::vector<SelfPlaySample> samples;
+}; /* end struct SelfPlayResult */
 
 class SelfPlayPool
 {
@@ -46,6 +56,8 @@ public:
     std::size_t collect(std::span<float> features, std::span<std::uint8_t> legal_mask);
     // Submit exactly the rows returned by the previous nonempty collection.
     void submit(std::span<const float> policy_logits, std::span<const float> value_probs);
+    // Both methods drain the same completed games, in completion order.
+    std::vector<SelfPlayResult> take_results();
     std::vector<SelfPlaySample> take_samples();
 
 private:

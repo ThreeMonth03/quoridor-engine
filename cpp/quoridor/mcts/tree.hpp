@@ -12,6 +12,7 @@ struct Selection
 {
     std::optional<GameState> leaf;
     int node = -1;
+    int depth = 0;
     bool progressed = false;
 }; /* end struct Selection */
 
@@ -28,18 +29,20 @@ public:
     const GameState & state() const { return m_state; }
     int visits() const { return m_nodes.front().visits; }
     int pending_visits() const { return m_nodes.front().pending; }
-    bool root_ready() const { return m_nodes.front().edge_count != 0 && !m_nodes.front().blocked; }
+    bool can_select() const { return !m_nodes.front().blocked; }
 
     // Reserve storage outside selection. A traversal creates at most one node.
     void reserve(int nodes);
     void reset(const GameState & state, std::mt19937_64 * noise_rng);
-    Selection select();
+    Selection select(bool revisit_terminal = true);
     void write_mask(int node, std::span<std::uint8_t> mask) const;
     void validate_logits(int node, std::span<const float> logits) const;
     void evaluate(int node, const GameState & state, std::span<const float> logits, std::span<const float> probs);
     Action best_action() const;
     Action sample_action(std::mt19937_64 & rng) const;
     SearchResult result() const;
+    seat_values_type root_value() const;
+    std::vector<Action> principal_variation() const;
     void write_policy(std::span<float> policy) const;
 
 private:
@@ -58,13 +61,13 @@ private:
         int parent = -1;
         int visits = 0;
         int pending = 0;
-        // A leaf awaiting evaluation, or an internal node whose children are all blocked.
+        // A pending leaf, a terminal leaf visited in a depth-only search,
+        // or an internal node whose children are all blocked.
         bool blocked = false;
     }; /* end struct Node */
 
     std::span<Edge> edges(int node);
     std::span<const Edge> edges(int node) const;
-    seat_values_type root_value() const;
     void open_edges(int node, const GameState & state);
     void add_noise(std::span<Edge> root_edges);
     void backup(int node, const seat_values_type & values, bool pending);

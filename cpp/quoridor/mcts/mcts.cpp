@@ -178,12 +178,13 @@ int Tree::select_edge(int node, int player) const
     return best;
 }
 
-Selection Tree::select()
+Selection Tree::select(bool revisit_terminal)
 {
-    while (!m_nodes.front().blocked)
+    while (can_select())
     {
         GameState state = m_state;
         int node = 0;
+        int depth = 0;
         while (m_nodes[node].edge_count != 0)
         {
             const int index = select_edge(node, state.current_player());
@@ -200,6 +201,7 @@ Selection Tree::select()
                 m_nodes.push_back({.parent = node});
             }
             node = edge.child;
+            ++depth;
         }
         if (m_nodes[node].blocked)
         {
@@ -209,7 +211,8 @@ Selection Tree::select()
         if (state.is_terminal())
         {
             backup(node, terminal_value(state), false);
-            return {.leaf = std::nullopt, .progressed = true};
+            m_nodes[node].blocked = !revisit_terminal;
+            return {.leaf = std::nullopt, .depth = depth, .progressed = true};
         }
         open_edges(node, state);
         m_nodes[node].blocked = true;
@@ -217,7 +220,7 @@ Selection Tree::select()
         {
             ++m_nodes[ancestor].pending;
         }
-        return {.leaf = state, .node = node, .progressed = true};
+        return {.leaf = state, .node = node, .depth = depth, .progressed = true};
     }
     return {};
 }
@@ -358,18 +361,9 @@ void Tree::write_policy(std::span<float> policy) const
     }
 }
 
-SearchResult Tree::result() const
+std::vector<Action> Tree::principal_variation() const
 {
-    SearchResult result{
-        .best_action = std::nullopt,
-        .visit_counts = std::vector<int>(nn::policy_size(m_state.config().size)),
-        .root_value = root_value(),
-        .pv = {},
-    };
-    for (const auto & edge : edges(0))
-    {
-        result.visit_counts[edge.index] = visits(edge);
-    }
+    std::vector<Action> pv;
     GameState state = m_state;
     for (int node = 0; node != -1;)
     {
@@ -384,9 +378,24 @@ SearchResult Tree::result() const
             break;
         }
         const Action action = nn::index_to_action(state, edge.index);
-        result.pv.push_back(action);
+        pv.push_back(action);
         state.apply(action);
         node = edge.child;
+    }
+    return pv;
+}
+
+SearchResult Tree::result() const
+{
+    SearchResult result{
+        .best_action = std::nullopt,
+        .visit_counts = std::vector<int>(nn::policy_size(m_state.config().size)),
+        .root_value = root_value(),
+        .pv = principal_variation(),
+    };
+    for (const auto & edge : edges(0))
+    {
+        result.visit_counts[edge.index] = visits(edge);
     }
     if (!result.pv.empty())
     {
@@ -457,27 +466,74 @@ void SearchConfig::validate() const
     }
 }
 
-SearchResult search(const GameState & state, const SearchLimits & limits, const evaluator_type & evaluate, const SearchConfig & config)
+namespace
+{
+
+void validate_limits(const SearchLimits & limits)
+{
+    if (limits.visits < 0 || limits.visits == std::numeric_limits<int>::max() || limits.time.count() < 0 || limits.depth < 0)
+    {
+        throw std::invalid_argument("invalid search limit: require visits in [0, INT_MAX), nonnegative time and nonnegative depth");
+    }
+    if (limits.visits == 0 && limits.time.count() == 0 && limits.depth == 0 && limits.stop == nullptr)
+    {
+        throw std::invalid_argument("search requires at least one positive limit or a stop token");
+    }
+    if (limits.batch_size < 1 || limits.progress_interval.count() < 1)
+    {
+        throw std::invalid_argument("batch_size and progress_ms must be positive");
+    }
+}
+
+} /* end anonymous namespace */
+
+SearchResult search(const GameState & state, const SearchLimits & limits, const evaluator_type & evaluate, const SearchConfig & config, const progress_callback_type & on_progress)
 {
     config.validate();
-    if (limits.visits < 0 || limits.time.count() < 0 || (limits.visits == 0) == (limits.time.count() == 0) || limits.batch_size < 1 ||
-        limits.visits == std::numeric_limits<int>::max())
+    validate_limits(limits);
+    const auto started = std::chrono::steady_clock::now();
+    const auto millis = [](auto duration)
     {
-        throw std::invalid_argument("search requires either a visit limit in [1, INT_MAX) or positive time, and a positive batch size");
-    }
+        return std::chrono::duration_cast<std::chrono::milliseconds>(duration);
+    };
     detail::Tree tree(state, config);
+    int depth = 0;
+    const auto report = [&](std::chrono::steady_clock::time_point now)
+    {
+        on_progress({
+            .depth = depth,
+            .visits = tree.visits(),
+            .root_value = tree.root_value(),
+            .pv = tree.principal_variation(),
+            .time = millis(now - started),
+        });
+    };
     if (state.is_terminal())
     {
+        if (on_progress)
+        {
+            report(std::chrono::steady_clock::now());
+        }
         return tree.result();
     }
 
     const int max_visits = limits.visits == 0 ? std::numeric_limits<int>::max() - 1 : limits.visits;
     const int width = std::min(limits.batch_size, max_visits);
-    const auto started = std::chrono::steady_clock::now();
-    const auto time_left = [&]()
+    const bool depth_only = limits.depth > 0 && limits.visits == 0 && limits.time.count() == 0;
+    int max_depth = limits.depth;
+    if (depth_only && state.config().max_plies > 0)
     {
-        return limits.time.count() == 0 ||
-               std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started) < limits.time;
+        // A depth-only search cannot extend beyond a game-ending ply limit.
+        max_depth = std::min(max_depth, state.config().max_plies - static_cast<int>(state.ply()));
+    }
+    const auto can_select = [&]()
+    {
+        return (max_depth == 0 || depth < max_depth) &&
+               (limits.time.count() == 0 || millis(std::chrono::steady_clock::now() - started) < limits.time);
+    };
+    const auto can_start_batch = [&]()
+    {
+        return tree.can_select() && tree.visits() < max_visits && (limits.stop == nullptr || !limits.stop->is_set()) && can_select();
     };
     const auto feature_length = static_cast<std::size_t>(nn::FEATURE_PLANES) * state.config().size * state.config().size;
     const auto policy_length = static_cast<std::size_t>(nn::policy_size(state.config().size));
@@ -487,19 +543,47 @@ SearchResult search(const GameState & state, const SearchLimits & limits, const 
     std::vector<float> probs(static_cast<std::size_t>(width) * nn::VALUE_CATEGORIES);
     detail::Batch batch;
     batch.reserve(width);
-
-    while (!tree.root_ready() || (tree.visits() < max_visits && time_left()))
+    const auto evaluate_batch = [&]()
     {
+        auto policy_out = std::span(logits).first(batch.size() * policy_length);
+        auto value_out = std::span(probs).first(batch.size() * nn::VALUE_CATEGORIES);
+        evaluate(batch.input(features, masks), policy_out, value_out);
+        batch.submit(policy_out, value_out);
+    };
+
+    // Always evaluate the root so cancellation can return a policy-based fallback.
+    tree.reserve(1);
+    batch.add(tree, tree.select().node, state, features, masks);
+    evaluate_batch();
+
+    auto last_progress = started;
+    while (can_start_batch())
+    {
+        if (on_progress)
+        {
+            const auto now = std::chrono::steady_clock::now();
+            if (millis(now - last_progress) >= limits.progress_interval)
+            {
+                report(now);
+                last_progress = std::chrono::steady_clock::now();
+                if (!can_start_batch())
+                {
+                    break;
+                }
+            }
+        }
         const int attempts = std::min(width, max_visits - tree.visits());
         // Only completed visits can have allocated nodes at a batch boundary.
         tree.reserve(1 + tree.visits() + attempts);
-        for (int attempt = 0; attempt < attempts && (!tree.root_ready() || time_left()); ++attempt)
+        for (int attempt = 0; attempt < attempts && can_select(); ++attempt)
         {
-            const auto selection = tree.select();
+            // Revisiting a terminal leaf cannot advance a depth-only search.
+            const auto selection = tree.select(!depth_only);
             if (!selection.progressed)
             {
                 break;
             }
+            depth = std::max(depth, selection.depth);
             if (selection.leaf)
             {
                 batch.add(tree, selection.node, *selection.leaf, features, masks);
@@ -507,11 +591,12 @@ SearchResult search(const GameState & state, const SearchLimits & limits, const 
         }
         if (!batch.empty())
         {
-            auto policy_out = std::span(logits).first(batch.size() * policy_length);
-            auto value_out = std::span(probs).first(batch.size() * nn::VALUE_CATEGORIES);
-            evaluate(batch.input(features, masks), policy_out, value_out);
-            batch.submit(policy_out, value_out);
+            evaluate_batch();
         }
+    }
+    if (on_progress)
+    {
+        report(std::chrono::steady_clock::now());
     }
     return tree.result();
 }
