@@ -1,0 +1,74 @@
+name: Work item
+description: Report a bug, propose a change, or define a linked sub-issue.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Show the behavior with a small example: a position, a move list, a diff or a board diagram.
+        Read [Contributing](https://github.com/ThreeMonth03/quoridor-engine/blob/main/CONTRIBUTING.md).
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Work type
+      options:
+        - Bug
+        - Change
+        - Sub-issue
+    validations:
+      required: true
+  - type: input
+    id: parent
+    attributes:
+      label: Parent issue
+      description: Sub-issues must link their parent. Use None for a top-level Issue.
+      placeholder: "#123 or None"
+    validations:
+      required: true
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Motivation
+      description: Who needs this outcome, and why?
+      placeholder: One or two sentences explaining the problem or benefit.
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: Example / bug reproduction
+      description: Show a minimal example. For bugs include the position, steps and actual behavior.
+      placeholder: "Position or steps → actual behavior."
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected outcome
+      description: Show the expected output or before/after behavior.
+      placeholder: A move list, protocol transcript, diff or diagram makes the target concrete.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope and coordination
+      description: Record the owner, writes, shared interfaces, dependencies and resource needs before implementation.
+      placeholder: |
+        Owner:
+        Writes:
+        Interface:
+        Depends on:
+        Resources: CPU / GPU lease
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: State observable outcomes, how they will be checked, and what is outside this Issue.
+      placeholder: |
+        - [ ] AC-1: ...
+        - [ ] AC-2: ...
+        Out of scope: ...
+    validations:
+      required: true

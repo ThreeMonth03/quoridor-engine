@@ -1,0 +1,25 @@
+# Build trees
+/build/
+/build-*/
+*.so
+*.o
+*.a
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.venv/
+
+# Training and evaluation outputs stay outside Git
+/runs/
+/checkpoints/
+*.onnx
+*.pt
+
+# Editors
+.vscode/
+.idea/
+*.swp
