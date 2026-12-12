@@ -1,0 +1,21 @@
+[game]
+size = 5
+players = 2
+walls = 3
+max_plies = 14
+
+[arena]
+games = 20
+seed = 1
+opening_plies = 4
+anchor = "greedy"
+
+[[engines]]
+name = "greedy"
+command = ["{python}", "-m", "quoridor.reference.engine"]
+options = { player = "greedy" }
+
+[[engines]]
+name = "random"
+command = ["{python}", "-m", "quoridor.reference.engine"]
+options = { player = "random" }
