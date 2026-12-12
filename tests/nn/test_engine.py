@@ -1,0 +1,116 @@
+"""Verify QTP conformance and search behavior with a tiny CPU model."""
+
+import importlib
+import os
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+from time import monotonic
+
+import pytest
+
+from quoridor.qtp import Engine
+
+pytest.importorskip("numpy")
+torch = pytest.importorskip("torch")
+core = pytest.importorskip("quoridor._core", reason="run make build first")
+model = importlib.import_module("quoridor.nn.model")
+
+
+@pytest.fixture(scope="module")
+def nn_command(tmp_path_factory):
+    checkpoint = tmp_path_factory.mktemp("nn-engine") / "ckpt-0000.pt"
+    settings = {"blocks": 1, "channels": 8}
+    with torch.random.fork_rng(devices=[]):
+        torch.random.default_generator.manual_seed(27)
+        network = model.Network(**settings)
+    torch.save(
+        {
+            "config": {"model": settings, "cpu_threads": 1},
+            "model": network.state_dict(),
+        },
+        checkpoint,
+    )
+    return [
+        sys.executable,
+        "-m",
+        "quoridor.nn.engine",
+        "--checkpoint",
+        str(checkpoint),
+        "--device",
+        "cpu",
+    ]
+
+
+def test_nn_engine_passes_qtp_conformance(nn_command):
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+            "tests/qtp/test_conformance.py",
+            "-k",
+            "external",
+        ],
+        cwd=Path(__file__).resolve().parents[2],
+        env=os.environ | {"QUORIDOR_ENGINE": shlex.join(nn_command)},
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=180,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_search_limits_and_four_player_progress(nn_command):
+    with Engine(nn_command) as engine:
+        assert engine.identity.options["simulations"].default == 800
+        engine.newgame(size=4, players=4, walls=1)
+        engine.play("c2")
+        before = engine.state()
+        assert before["to_move"] == 1
+        legal = engine.legal()
+        engine.set_option("simulations", 3)
+
+        for limits, visits in (
+            ({}, 3),
+            ({"nodes": 11}, 11),
+            ({"movetime": 1000, "nodes": 11, "depth": 1}, 1),
+            ({"movetime": 30}, None),
+        ):
+            reports = []
+            move = engine.go(**limits, on_info=reports.append)
+            assert move in legal
+            assert engine.state() == before
+            final = reports[-1]
+            assert final.score_type == "cp"
+            assert -25 <= final.score <= 75
+            if visits is not None:
+                assert final.nodes == visits
+            else:
+                assert final.time >= 30
+            if "depth" in limits:
+                assert final.depth == limits["depth"]
+
+            state = core.GameState(4, 4, 1)
+            state.apply("c2")
+            assert final.pv[0] == move
+            for action in final.pv:
+                state.apply(action)
+
+
+def test_stop_interrupts_long_search_and_returns_legal_move(nn_command):
+    with Engine(nn_command) as engine:
+        legal = engine.legal()
+        engine._send("go movetime=30000 nodes=1000000")
+        assert engine._read("go", monotonic() + 5).startswith("info depth ")
+        engine._send("state")
+        deadline = monotonic() + 2
+        engine._send("stop", deadline)
+        assert engine._search_result("go", deadline, None) in legal
+        assert engine._read("state", deadline).startswith("ok size=9 ")
+        engine.stop()

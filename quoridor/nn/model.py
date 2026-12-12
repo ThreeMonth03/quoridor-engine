@@ -1,0 +1,96 @@
+"""Predict canonical action logits and relative outcome logits."""
+
+from dataclasses import dataclass
+
+import torch
+from torch import Tensor, nn
+from torch.nn import functional
+
+
+class ResidualBlock(nn.Module):
+    """Refine the spatial features while preserving a skip connection."""
+
+    def __init__(self, channels: int) -> None:
+        super().__init__()
+        self.layers = nn.Sequential(
+            nn.Conv2d(channels, channels, 3, padding=1, bias=False),
+            nn.BatchNorm2d(channels),
+            nn.ReLU(),
+            nn.Conv2d(channels, channels, 3, padding=1, bias=False),
+            nn.BatchNorm2d(channels),
+        )
+
+    def forward(self, features: Tensor) -> Tensor:
+        return (features + self.layers(features)).relu()
+
+
+class Network(nn.Module):
+    """Use the same weights on all board sizes in the NN encoding."""
+
+    def __init__(self, blocks: int, channels: int) -> None:
+        super().__init__()
+        self.trunk = nn.Sequential(
+            nn.Conv2d(16, channels, 3, padding=1, bias=False),
+            nn.BatchNorm2d(channels),
+            nn.ReLU(),
+            *(ResidualBlock(channels) for _ in range(blocks)),
+        )
+        self.policy = nn.Conv2d(channels, 3, 1)
+        self.pass_logit = nn.Linear(channels, 1)
+        self.value = nn.Sequential(
+            nn.Linear(2 * channels, channels),
+            nn.ReLU(),
+            nn.Linear(channels, 5),
+        )
+
+    def forward(self, features: Tensor) -> tuple[Tensor, Tensor]:
+        spatial = self.trunk(features)
+        mean = spatial.mean(dim=(2, 3))
+        maximum = spatial.amax(dim=(2, 3))
+        policy = torch.cat(
+            (self.policy(spatial).flatten(1), self.pass_logit(mean)), dim=1
+        )
+        value = self.value(torch.cat((mean, maximum), dim=1))
+        return policy, value
+
+
+def masked_log_softmax(logits: Tensor, legal_mask: Tensor) -> Tensor:
+    """Normalize in FP32 and give illegal actions zero probability."""
+    mask = legal_mask.bool()
+    legal_logits = logits.float().masked_fill(~mask, -torch.inf)
+    legal_logits = legal_logits.masked_fill(~mask.any(dim=1, keepdim=True), 0)
+    return legal_logits.log_softmax(dim=1).masked_fill(~mask, -torch.inf)
+
+
+@dataclass(frozen=True)
+class Losses:
+    """Hold the training loss and the diagnostics for one batch."""
+
+    policy: Tensor
+    value: Tensor
+    policy_entropy: Tensor
+    value_accuracy: Tensor
+
+    @property
+    def total(self) -> Tensor:
+        return self.policy + self.value
+
+
+def training_loss(
+    policy_logits: Tensor,
+    value_logits: Tensor,
+    legal_mask: Tensor,
+    visits: Tensor,
+    outcome: Tensor,
+) -> Losses:
+    """Score the visit and outcome targets using cross-entropy."""
+    mask = legal_mask.bool()
+    log_probs = masked_log_softmax(policy_logits, mask)
+    safe_logs = log_probs.masked_fill(~mask, 0)
+    legal_rows = mask.any(dim=1).sum().clamp_min(1)
+    policy = -(visits * safe_logs).sum() / legal_rows
+    value = functional.cross_entropy(value_logits.float(), outcome)
+    with torch.no_grad():
+        entropy = -(log_probs.exp() * safe_logs).sum() / legal_rows
+        accuracy = (value_logits.argmax(dim=1) == outcome).float().mean()
+    return Losses(policy, value, entropy, accuracy)
