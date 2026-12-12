@@ -166,7 +166,9 @@ while not pool.done():
     if count:
         logits, probs = evaluate(features[:count], mask[:count])
         pool.submit(logits, probs)
-    consume(pool.take_samples())
+    for game in pool.take_results():
+        log_game(game["game_id"], game["plies"], game["winner"])
+        consume(game["samples"])
 ```
 
 `collect(features_out, mask_out)` fills only the first returned rows with
@@ -192,9 +194,16 @@ concentration `10 / legal_actions`. Moves are sampled proportionally to
 visits for the first `temperature_plies` plies, then selected by highest
 visit count. Fast searches use the same move selection without root noise.
 
-`take_samples()` drains a list of dictionaries from completed games. Each
-full search contributes one example in the original canonical frame. Apply
-any left-right symmetry in the trainer. Fast searches contribute no
+`take_results()` drains completed games in completion order. Each result
+contains `game_id` (a zero-based ID within the pool), `plies` (the total
+moves played), `winner` (the absolute seat index or `None` for a draw), and
+`samples` (the game's training examples in ply order). A fast-only game
+has an empty `samples` list. `take_samples()` drains the same completed
+games and returns their examples as a single flat list. Use one of these
+methods to consume each game.
+
+Each full search contributes one example in the original canonical frame.
+Apply any left-right symmetry in the trainer. Fast searches contribute no
 examples.
 
 | Field | Meaning |
@@ -205,20 +214,51 @@ examples.
 | `value_category` | Integer category for the final result relative to the sample's mover. A ply-limit draw is category 4. |
 | `players` | Seat count, either 2 or 4. |
 | `full_search` | Boolean, currently always true. |
+| `game_id` | Zero-based ID of the game within the pool. |
+| `ply` | Zero-based ply of the sampled position before its move. |
 
-For single-game search, call `_core.search(state, evaluate, simulations=200)`
-or `_core.search(state, evaluate, time_ms=100)`. The optional keyword
-arguments `batch_size`, `c_puct`, and `fpu_reduction` default to 8, 1.5, and
-0.25. The evaluator receives a batch of features and a `uint8` mask and
-returns a tuple of policy logits and value probabilities with the shapes and
-dtypes above. Search uses a snapshot of the input position and returns
+For single-game search, pass any combination of the positive keyword
+limits `simulations`, `time_ms`, and `depth`. Omitted limits default to
+`None`. The first limit reached ends the search. Depth is the longest
+selection path from the root in moves, including paths to terminal
+nodes. With depth as the only numeric limit, search visits each terminal
+leaf once, stops if the tree is exhausted, and caps the target at the
+remaining plies if the game has a ply limit. The root evaluation counts
+toward elapsed time and contributes zero visits at depth zero.
+
+```python
+stop = _core.SearchStop()
+best, visits, value, pv = _core.search(
+    state, evaluate, simulations=200, time_ms=500, depth=3, stop=stop,
+    on_progress=report, progress_ms=100,
+)
+```
+
+Pass at least one limit or a stop token. Call `stop.set()` from another
+thread to end the search at the next batch boundary, after backing up
+the evaluations from the in-flight batch. Use `stop.is_set()` to read
+the flag and `stop.clear()` to reset it. The time and depth limits are
+checked between selections as well as between batches. A nonterminal
+root is evaluated even if the time expires or the token is already set.
+With zero completed visits, search returns the highest-prior legal action.
+
+`on_progress` is optional and defaults to `None`. The callback runs with
+the Python GIL between batches, at least `progress_ms` apart, plus once
+at the end. `progress_ms` defaults to 100 and must be positive. Each
+report contains `depth`, `visits` (total completed simulations), `value`
+(the root value vector), `pv` (the principal variation), and `time_ms`
+(elapsed milliseconds).
+
+The optional keyword arguments `batch_size`, `c_puct`, and `fpu_reduction`
+default to 8, 1.5, and 0.25. The evaluator receives a batch of features and
+a `uint8` mask and returns a tuple of policy logits and value probabilities
+with the shapes and dtypes above. Search uses a snapshot of the input
+position and returns
 `(best_action, visit_counts, root_value, pv)`. The action and principal
 variation use board notation, visit counts use the canonical policy
 layout, and `root_value` is a `float32` vector in absolute seat order.
 A finished position yields `None` for the action, zero visits and an empty
-variation. The time limit is checked between selections and batches.
-If the root evaluation uses the entire budget, search returns the
-highest-prior legal action with zero visits.
+variation.
 
 In C++, include `<quoridor/mcts/mcts.hpp>` or
 `<quoridor/mcts/selfplay.hpp>` and link `quoridor_mcts`.

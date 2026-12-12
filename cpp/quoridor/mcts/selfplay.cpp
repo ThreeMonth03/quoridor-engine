@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <limits>
 #include <mutex>
 #include <stdexcept>
@@ -23,7 +24,7 @@ struct RecordedPosition
 class Game
 {
 public:
-    Game(const SelfPlayConfig & config, std::uint64_t seed);
+    Game(const SelfPlayConfig & config, int game_id, std::uint64_t seed);
     Game(const Game &) = delete;
     Game(Game &&) = delete;
     Game & operator=(const Game &) = delete;
@@ -33,12 +34,13 @@ public:
     void start_turn(const SelfPlayConfig & config, const GameState & state);
     bool reached_budget() const { return m_tree.visits() == m_budget; }
     bool can_select() const { return m_tree.visits() + m_tree.pending_visits() < m_budget; }
-    bool finish_turn(const SelfPlayConfig & config, std::vector<SelfPlaySample> & ready);
+    bool finish_turn(const SelfPlayConfig & config, std::vector<SelfPlayResult> & ready);
     detail::Tree & tree() { return m_tree; }
 
 private:
     void record();
 
+    int m_game_id;
     std::mt19937_64 m_rng;
     detail::Tree m_tree;
     int m_budget = 0;
@@ -46,8 +48,9 @@ private:
     std::vector<RecordedPosition> m_history;
 }; /* end class Game */
 
-Game::Game(const SelfPlayConfig & config, std::uint64_t seed)
-    : m_rng(seed)
+Game::Game(const SelfPlayConfig & config, int game_id, std::uint64_t seed)
+    : m_game_id(game_id)
+    , m_rng(seed)
     , m_tree(GameState::initial(config.game), config.search)
 {
     m_tree.reserve(1 + config.full_visits);
@@ -70,6 +73,8 @@ void Game::record()
         .legal_mask = std::vector<std::uint8_t>(policy_length),
         .policy = std::vector<float>(policy_length),
         .players = state.config().players,
+        .game_id = m_game_id,
+        .ply = state.ply(),
     };
     nn::encode_features(state, sample.features);
     m_tree.write_mask(0, sample.legal_mask);
@@ -77,7 +82,7 @@ void Game::record()
     m_history.push_back({.state = state, .sample = std::move(sample)});
 }
 
-bool Game::finish_turn(const SelfPlayConfig & config, std::vector<SelfPlaySample> & ready)
+bool Game::finish_turn(const SelfPlayConfig & config, std::vector<SelfPlayResult> & ready)
 {
     auto state = m_tree.state();
     if (m_full)
@@ -88,12 +93,20 @@ bool Game::finish_turn(const SelfPlayConfig & config, std::vector<SelfPlaySample
     state.apply(action);
     if (state.is_terminal())
     {
+        const int winner = state.winner();
+        SelfPlayResult result{
+            .game_id = m_game_id,
+            .plies = state.ply(),
+            .winner = winner == -1 ? std::nullopt : std::optional(winner),
+            .samples = {},
+        };
+        result.samples.reserve(m_history.size());
+        auto & finished = ready.emplace_back(std::move(result));
         for (auto & position : m_history)
         {
-            position.sample.value_category = nn::value_index(position.state, state.winner());
-            ready.push_back(std::move(position.sample));
+            position.sample.value_category = nn::value_index(position.state, winner);
+            finished.samples.push_back(std::move(position.sample));
         }
-        m_history.clear();
         return true;
     }
     start_turn(config, state);
@@ -115,14 +128,14 @@ public:
     bool done() const;
     std::size_t collect(std::span<float> features, std::span<std::uint8_t> masks);
     void submit(std::span<const float> logits, std::span<const float> probs);
-    std::vector<SelfPlaySample> take_samples();
+    std::vector<SelfPlayResult> take_results();
 
 private:
     SelfPlayConfig m_config;
     std::vector<std::unique_ptr<Game>> m_active;
     std::size_t m_cursor = 0;
     detail::Batch m_batch;
-    std::vector<SelfPlaySample> m_ready;
+    std::vector<SelfPlayResult> m_ready;
     mutable std::mutex m_mutex;
 }; /* end class SelfPlayPool::Impl */
 
@@ -138,7 +151,7 @@ SelfPlayPool::Impl::Impl(const SelfPlayConfig & config, int games, std::uint64_t
     std::mt19937_64 rng(seed);
     for (int game = 0; game < games; ++game)
     {
-        auto & entry = m_active.emplace_back(std::make_unique<Game>(config, rng()));
+        auto & entry = m_active.emplace_back(std::make_unique<Game>(config, game, rng()));
         entry->start_turn(config, entry->tree().state());
     }
 }
@@ -210,7 +223,7 @@ void SelfPlayPool::Impl::submit(std::span<const float> logits, std::span<const f
     }
 }
 
-std::vector<SelfPlaySample> SelfPlayPool::Impl::take_samples()
+std::vector<SelfPlayResult> SelfPlayPool::Impl::take_results()
 {
     const std::scoped_lock guard(m_mutex);
     return std::exchange(m_ready, {});
@@ -255,7 +268,24 @@ void SelfPlayPool::submit(std::span<const float> policy_logits, std::span<const 
 
 std::vector<SelfPlaySample> SelfPlayPool::take_samples()
 {
-    return m_impl->take_samples();
+    auto results = take_results();
+    std::size_t count = 0;
+    for (const auto & result : results)
+    {
+        count += result.samples.size();
+    }
+    std::vector<SelfPlaySample> samples;
+    samples.reserve(count);
+    for (auto & result : results)
+    {
+        std::ranges::move(result.samples, std::back_inserter(samples));
+    }
+    return samples;
+}
+
+std::vector<SelfPlayResult> SelfPlayPool::take_results()
+{
+    return m_impl->take_results();
 }
 
 } /* end namespace quoridor::mcts */

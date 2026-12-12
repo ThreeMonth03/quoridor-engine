@@ -3,6 +3,7 @@
 #include <quoridor/rules/state.hpp>
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <functional>
@@ -21,12 +22,33 @@ struct SearchConfig
     void validate() const;
 }; /* end struct SearchConfig */
 
+class SearchStop
+{
+public:
+    SearchStop() = default;
+    SearchStop(const SearchStop &) = delete;
+    SearchStop(SearchStop &&) = delete;
+    SearchStop & operator=(const SearchStop &) = delete;
+    SearchStop & operator=(SearchStop &&) = delete;
+    ~SearchStop() = default;
+
+    void set() noexcept { m_set.store(true, std::memory_order_relaxed); }
+    void clear() noexcept { m_set.store(false, std::memory_order_relaxed); }
+    bool is_set() const noexcept { return m_set.load(std::memory_order_relaxed); }
+
+private:
+    std::atomic<bool> m_set{false};
+}; /* end class SearchStop */
+
 struct SearchLimits
 {
-    // Set exactly one of visits or time. The root evaluation does not count as a visit.
+    // Zero disables an individual limit. The root evaluation does not count as a visit.
     int visits = 0;
     std::chrono::milliseconds time{0};
     int batch_size = 8;
+    int depth = 0;
+    const SearchStop * stop = nullptr;
+    std::chrono::milliseconds progress_interval{100};
 }; /* end struct SearchLimits */
 
 struct EvaluationBatch
@@ -48,6 +70,17 @@ struct SearchResult
     std::vector<Action> pv;
 }; /* end struct SearchResult */
 
-SearchResult search(const GameState & state, const SearchLimits & limits, const evaluator_type & evaluate, const SearchConfig & config = {});
+struct SearchProgress
+{
+    int depth;
+    int visits;
+    seat_values_type root_value;
+    std::vector<Action> pv;
+    std::chrono::milliseconds time;
+}; /* end struct SearchProgress */
+
+using progress_callback_type = std::function<void(const SearchProgress &)>;
+
+SearchResult search(const GameState & state, const SearchLimits & limits, const evaluator_type & evaluate, const SearchConfig & config = {}, const progress_callback_type & on_progress = {});
 
 } /* end namespace quoridor::mcts */

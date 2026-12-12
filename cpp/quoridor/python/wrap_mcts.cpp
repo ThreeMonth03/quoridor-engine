@@ -105,15 +105,9 @@ void submit(mcts::SelfPlayPool & pool, py::handle policy_logits, py::handle valu
     pool.submit(policy_data, value_data);
 }
 
-py::list take_samples(mcts::SelfPlayPool & pool)
+py::list samples_to_python(const std::vector<mcts::SelfPlaySample> & samples, int size)
 {
-    const auto samples = [&pool]()
-    {
-        const py::gil_scoped_release release;
-        return pool.take_samples();
-    }();
     py::list results;
-    const int size = pool.size();
     for (const auto & sample : samples)
     {
         py::array_t<float> features({nn::FEATURE_PLANES, size, size}, sample.features.data());
@@ -126,6 +120,38 @@ py::list take_samples(mcts::SelfPlayPool & pool)
         result["value_category"] = sample.value_category;
         result["players"] = sample.players;
         result["full_search"] = sample.full_search;
+        result["game_id"] = sample.game_id;
+        result["ply"] = sample.ply;
+        results.append(std::move(result));
+    }
+    return results;
+}
+
+py::list take_samples(mcts::SelfPlayPool & pool)
+{
+    const auto samples = [&pool]()
+    {
+        const py::gil_scoped_release release;
+        return pool.take_samples();
+    }();
+    return samples_to_python(samples, pool.size());
+}
+
+py::list take_results(mcts::SelfPlayPool & pool)
+{
+    const auto games = [&pool]()
+    {
+        const py::gil_scoped_release release;
+        return pool.take_results();
+    }();
+    py::list results;
+    for (const auto & game : games)
+    {
+        py::dict result;
+        result["game_id"] = game.game_id;
+        result["plies"] = game.plies;
+        result["winner"] = py::cast(game.winner);
+        result["samples"] = samples_to_python(game.samples, pool.size());
         results.append(std::move(result));
     }
     return results;
@@ -153,38 +179,62 @@ void evaluate_in_python(const py::function & evaluator, const mcts::EvaluationBa
     std::ranges::copy(floats(values), probs.begin());
 }
 
-py::tuple search(const GameState & state, const py::function & evaluator, std::optional<int> simulations, std::optional<std::int64_t> time_ms, int batch_size, float c_puct, float fpu_reduction)
+py::list format_pv(const std::vector<Action> & actions, int size)
+{
+    py::list pv;
+    for (const auto action : actions)
+    {
+        pv.append(format_action(action, size));
+    }
+    return pv;
+}
+
+py::tuple search(const GameState & state, const py::function & evaluator, std::optional<int> simulations, std::optional<std::int64_t> time_ms, int batch_size, float c_puct, float fpu_reduction, std::optional<int> depth, const mcts::SearchStop * stop, const std::optional<py::function> & on_progress, std::int64_t progress_ms)
 {
     const GameState snapshot = state;
     const mcts::SearchLimits limits{
         .visits = simulations.value_or(0),
         .time = std::chrono::milliseconds(time_ms.value_or(0)),
         .batch_size = batch_size,
+        .depth = depth.value_or(0),
+        .stop = stop,
+        .progress_interval = std::chrono::milliseconds(progress_ms),
     };
-    if (simulations.has_value() == time_ms.has_value() || limits.visits < 0 || limits.time.count() < 0)
+    if ((simulations && *simulations < 1) || (time_ms && *time_ms < 1) || (depth && *depth < 1))
     {
-        throw py::value_error("supply exactly one positive limit: simulations or time_ms");
+        throw py::value_error("simulations, time_ms and depth must be positive when supplied");
     }
 
+    const auto & config = snapshot.config();
+    mcts::progress_callback_type report;
+    if (on_progress)
+    {
+        report = [&](const mcts::SearchProgress & progress)
+        {
+            const py::gil_scoped_acquire acquire;
+            py::dict info;
+            info["depth"] = progress.depth;
+            info["visits"] = progress.visits;
+            info["value"] = py::array_t<float>(config.players, progress.root_value.data());
+            info["pv"] = format_pv(progress.pv, config.size);
+            info["time_ms"] = progress.time.count();
+            (*on_progress)(info);
+        };
+    }
     const auto result = [&]()
     {
         const py::gil_scoped_release release;
         return mcts::search(
             snapshot, limits, [&evaluator](const auto & batch, auto logits, auto probs)
             { evaluate_in_python(evaluator, batch, logits, probs); },
-            {.c_puct = c_puct, .fpu_reduction = fpu_reduction});
+            {.c_puct = c_puct, .fpu_reduction = fpu_reduction},
+            report);
     }();
 
-    const auto & config = snapshot.config();
     const py::array_t<int> counts(nn::policy_size(config.size), result.visit_counts.data());
     const py::array_t<float> values(config.players, result.root_value.data());
-    py::list pv;
-    for (const auto action : result.pv)
-    {
-        pv.append(format_action(action, config.size));
-    }
     auto best = result.best_action ? py::cast(format_action(*result.best_action, config.size)) : py::none();
-    return py::make_tuple(std::move(best), counts, values, std::move(pv));
+    return py::make_tuple(std::move(best), counts, values, format_pv(result.pv, config.size));
 }
 
 mcts::SelfPlayConfig self_play_config(int size, int players, std::optional<int> walls, int max_plies, int full_visits, std::optional<int> fast_visits, float full_probability, int temperature_plies, float c_puct, float fpu_reduction)
@@ -229,9 +279,16 @@ void wrap_mcts(py::module_ & module)
         .def("collect", &collect, py::arg("features_out"), py::arg("mask_out"), "Fill the first returned rows of the input buffers.")
         .def("submit", &submit, py::arg("policy_logits"), py::arg("value_probs"), "Apply the evaluation of the outstanding batch.")
         .def("done", &mcts::SelfPlayPool::done, py::call_guard<py::gil_scoped_release>(), "Return whether all games have finished.")
-        .def("take_samples", &take_samples, "Drain the available training samples from completed games.");
+        .def("take_samples", &take_samples, "Drain the available training samples from completed games.")
+        .def("take_results", &take_results, "Drain completed games and their training samples in completion order.");
 
-    module.def("search", &search, py::arg("state"), py::arg("evaluator"), py::kw_only(), py::arg("simulations") = py::none(), py::arg("time_ms") = py::none(), py::arg("batch_size") = 8, py::arg("c_puct") = 1.5F, py::arg("fpu_reduction") = 0.25F, "Search a position using a batched evaluator and return the action, visits, values, and principal variation.");
+    py::class_<mcts::SearchStop>(module, "SearchStop", "Signal a running search to stop between batches.")
+        .def(py::init<>())
+        .def("set", &mcts::SearchStop::set)
+        .def("clear", &mcts::SearchStop::clear)
+        .def("is_set", &mcts::SearchStop::is_set);
+
+    module.def("search", &search, py::arg("state"), py::arg("evaluator"), py::kw_only(), py::arg("simulations") = py::none(), py::arg("time_ms") = py::none(), py::arg("batch_size") = 8, py::arg("c_puct") = 1.5F, py::arg("fpu_reduction") = 0.25F, py::arg("depth") = py::none(), py::arg("stop") = py::none(), py::arg("on_progress") = py::none(), py::arg("progress_ms") = 100, "Search a position using a batched evaluator and return the action, visits, values, and principal variation.");
 }
 
 } /* end namespace quoridor::detail */
