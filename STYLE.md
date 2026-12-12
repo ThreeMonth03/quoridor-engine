@@ -27,9 +27,10 @@ These conventions follow [SOLVCON STYLE.md](https://github.com/solvcon/solvcon/b
 - Use C++20 and `#pragma once` in headers. Always use angle brackets for
   includes, as in `#include <quoridor/rules/state.hpp>`.
 - Keep dependency direction from QTP to search to rules. QTP can also
-  use rules directly. The neural-network encoding (`nn`) uses rules only.
-  The Python wrappers can use rules, search and nn, and executable entry
-  points live in `cpp/binary/`. `make lint` runs
+  use rules directly. The neural-network encoding (`nn`) uses rules only,
+  and Monte Carlo tree search (`mcts`) uses nn and rules. The Python
+  wrappers can use every library layer, and executable entry points live
+  in `cpp/binary/`. `make lint` runs
   `contrib/lint/check_layers.py` to check direct includes.
 - Put all code in the `quoridor` namespace and implementation details in
   `quoridor::detail`. Restrict `using namespace` to function scope and never
