@@ -6,13 +6,14 @@ PYTHON ?= python3
 CLANG_FORMAT ?= clang-format
 CLANG_TIDY ?= clang-tidy
 RUFF ?= ruff
+NODE ?= node
 
 GTEST_SOURCE_DIR ?=
 GTEST_OVERRIDE = $(if $(GTEST_SOURCE_DIR),-DFETCHCONTENT_SOURCE_DIR_GOOGLETEST="$(GTEST_SOURCE_DIR)")
 CPP_FILES = $(shell find cpp gtests -type f \( -name '*.cpp' -o -name '*.hpp' \) | sort)
 TIDY_FILES = $(shell find cpp -type f -name '*.cpp' | sort)
 
-.PHONY: build gtest pytest test lint format tidy asan perft
+.PHONY: build gtest pytest jstest test lint format tidy asan perft
 
 build:
 	$(CMAKE) --preset release $(GTEST_OVERRIDE) \
@@ -26,8 +27,12 @@ gtest: build
 pytest:
 	$(PYTHON) -m pytest -q
 
+jstest:
+	$(NODE) --test tests/ui/*.cjs
+
 test: gtest
 	+$(MAKE) pytest
+	+$(MAKE) jstest
 
 lint:
 	$(PYTHON) contrib/lint/check_layers.py
