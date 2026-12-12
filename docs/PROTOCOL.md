@@ -69,7 +69,7 @@ Sets an engine option announced by `qtp`. Engines MUST support:
 
 | Option | Type | Meaning |
 |---|---|---|
-| `player` | combo | `search` (strongest), `greedy` (steps along a shortest path, never places walls), `random` (uniform over legal actions) |
+| `player` | combo | `search` (strongest), `greedy` (steps along a shortest path; places a wall only when it has no pawn move), `random` (uniform over legal actions) |
 | `seed` | spin | Seed for every random choice; the same seed and commands give the same moves |
 
 An engine MAY add options such as `threads` or `hash`.
@@ -118,7 +118,7 @@ Takes back the last action. `error nothing to undo` at the start.
 
 ```text
 > state
-< ok size=9 players=2 walls=10 max_plies=0 ply=3 to_move=1 result=ongoing winner=- pawns=e2,e8 walls_left=9,10 distances=7,8 placed=e3h record=e2,e8,e3h
+< ok size=9 players=2 walls=10 max_plies=0 ply=3 to_move=1 result=ongoing winner=- pawns=e2,e8 walls_left=9,10 distances=8,8 placed=e3h record=e2,e8,e3h
 ```
 
 ### `go [movetime=<ms>] [depth=<n>] [nodes=<n>]`
