@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Quoridor</title>
+    <link rel="stylesheet" href="/style.css">
+    <script src="/app.js" defer></script>
+</head>
+<body>
+    <header class="topbar">
+        <div class="topbar-inner">
+            <div class="brand">
+                <span class="brand-mark" aria-hidden="true"></span>
+                <h1>Quoridor</h1>
+            </div>
+            <button class="primary" id="new-game" type="button">
+                New game <kbd>N</kbd>
+            </button>
+        </div>
+    </header>
+    <main class="workspace">
+        <section class="panel board-panel" aria-labelledby="board-title">
+            <header class="panel-heading board-heading">
+                <div>
+                    <h2 id="board-title">Board</h2>
+                    <p id="board-spec"></p>
+                </div>
+                <label class="paths-toggle">
+                    <input type="checkbox" id="show-paths">
+                    Shortest paths
+                </label>
+            </header>
+            <div class="board-stage">
+                <svg id="board" role="group" aria-label="Quoridor board"
+                    viewBox="0 0 636 636"></svg>
+                <section class="game-over" id="game-over" aria-labelledby="board-result" hidden>
+                    <div class="game-over-card">
+                        <h3 id="board-result"></h3>
+                        <button class="primary" id="board-new-game" type="button">New game</button>
+                    </div>
+                </section>
+            </div>
+            <div class="board-footer">
+                <p id="board-hint">Starting a game...</p>
+                <button id="pass" type="button" hidden>Pass turn</button>
+            </div>
+        </section>
+
+        <aside class="sidebar" aria-label="Game details">
+            <section class="panel turn-panel" id="turn-panel">
+                <div class="turn" role="status">
+                    <span class="turn-dot" aria-hidden="true"></span>
+                    <div>
+                        <h2 id="turn">Loading game</h2>
+                        <p id="turn-detail"></p>
+                    </div>
+                </div>
+                <button id="undo" type="button" disabled>Undo <kbd>U</kbd></button>
+            </section>
+            <p class="callout" id="error" role="alert" hidden></p>
+            <section class="panel players-panel" aria-labelledby="players-title">
+                <header class="panel-heading">
+                    <h2 id="players-title">Players</h2>
+                </header>
+                <ul id="seats"></ul>
+            </section>
+            <section class="panel analysis-panel" id="analysis-panel"
+                aria-labelledby="analysis-title" hidden>
+                <header class="panel-heading">
+                    <h2 id="analysis-title">Engine analysis</h2>
+                    <span id="analysis-seat"></span>
+                </header>
+                <dl>
+                    <div><dt>Depth</dt><dd id="depth"></dd></div>
+                    <div><dt>Evaluation</dt><dd id="score"></dd></div>
+                    <div class="pv"><dt>Principal variation</dt><dd id="pv"></dd></div>
+                </dl>
+            </section>
+            <section class="panel moves-panel" aria-labelledby="moves-title">
+                <header class="panel-heading">
+                    <h2 id="moves-title">Moves</h2>
+                    <span id="move-count"></span>
+                </header>
+                <p id="empty-record">Moves appear here as you play.</p>
+                <ol id="record" aria-label="Game record" tabindex="0" hidden></ol>
+            </section>
+        </aside>
+    </main>
+
+    <dialog id="setup" aria-labelledby="setup-title">
+        <form id="setup-form">
+            <header class="panel-heading">
+                <h2 id="setup-title">New game</h2>
+                <button class="icon-button" id="cancel-setup" type="button"
+                    aria-label="Close new game setup">&times;</button>
+            </header>
+            <div class="settings">
+                <label>Board size
+                    <select name="size">
+                        <option value="3">3 by 3</option>
+                        <option value="4">4 by 4</option>
+                        <option value="5">5 by 5</option>
+                        <option value="6">6 by 6</option>
+                        <option value="7">7 by 7</option>
+                        <option value="8">8 by 8</option>
+                        <option value="9" selected>9 by 9</option>
+                    </select>
+                </label>
+                <label>Players
+                    <select name="players">
+                        <option value="2">2 players</option>
+                        <option value="4">4 players</option>
+                    </select>
+                </label>
+                <label>Walls per player
+                    <input name="walls" type="number" min="0" max="20" value="10" required>
+                </label>
+            </div>
+            <div id="seat-settings"></div>
+            <p class="callout" id="setup-error" role="alert" hidden></p>
+            <footer>
+                <button class="primary" id="start-game" type="submit">Start game</button>
+            </footer>
+        </form>
+    </dialog>
+</body>
+</html>

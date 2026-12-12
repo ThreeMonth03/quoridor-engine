@@ -44,6 +44,7 @@ The engine and perft executables are in `build/release/bin/`.
 
 - Rules and move notation in [docs/RULES.md](docs/RULES.md)
 - Text protocol and conformance checks in [docs/PROTOCOL.md](docs/PROTOCOL.md)
+- Local web play in [docs/UI.md](docs/UI.md)
 - Engine tournaments in [docs/ARENA.md](docs/ARENA.md)
 - Neural-network encoding contract in [docs/NN.md](docs/NN.md)
 - Development workflow in [CONTRIBUTING.md](CONTRIBUTING.md)

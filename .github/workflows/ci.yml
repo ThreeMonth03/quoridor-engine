@@ -34,7 +34,7 @@ jobs:
       - name: Build Release and run tests
         env:
           QUORIDOR_ENGINE: build/release/bin/quoridor_engine
-        run: make build gtest pytest
+        run: make build gtest pytest jstest
 
   sanitizer:
     runs-on: ubuntu-24.04
