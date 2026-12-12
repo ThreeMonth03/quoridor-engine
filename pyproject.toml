@@ -1,0 +1,9 @@
+[project]
+name = "quoridor-engine"
+version = "0.1.0"
+description = "A Quoridor engine for two and four players"
+readme = "README.md"
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

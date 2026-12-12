@@ -15,7 +15,8 @@ initial scope.
 
 ## Build and test
 
-Build and test instructions will arrive with the build system in [Issue #3](https://github.com/ThreeMonth03/quoridor-engine/issues/3).
+Run `make build` to build, `make test` to run the tests, and `make asan` to
+test with sanitizers. See [STYLE.md](STYLE.md) for `make lint` and `make tidy`.
 
 ## Documentation
 

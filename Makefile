@@ -1,0 +1,47 @@
+.DEFAULT_GOAL := build
+
+CMAKE ?= cmake
+CTEST ?= ctest
+PYTHON ?= python3
+CLANG_FORMAT ?= clang-format
+CLANG_TIDY ?= clang-tidy
+RUFF ?= ruff
+
+GTEST_SOURCE_DIR ?=
+GTEST_OVERRIDE = $(if $(GTEST_SOURCE_DIR),-DFETCHCONTENT_SOURCE_DIR_GOOGLETEST="$(GTEST_SOURCE_DIR)")
+CPP_FILES = $(shell find cpp gtests tools -type f \( -name '*.cpp' -o -name '*.hpp' \) | sort)
+TIDY_FILES = $(shell find cpp tools -type f -name '*.cpp' | sort)
+
+.PHONY: build gtest pytest test lint format tidy asan perft
+
+build:
+	$(CMAKE) --preset release $(GTEST_OVERRIDE)
+	+$(CMAKE) --build --preset release
+
+gtest: build
+	$(CTEST) --test-dir build/release --output-on-failure
+
+pytest:
+	$(PYTHON) -m pytest -q
+
+test: gtest pytest
+
+lint:
+	$(CLANG_FORMAT) --dry-run -Werror $(CPP_FILES)
+	$(RUFF) check
+	$(RUFF) format --check
+
+format:
+	$(CLANG_FORMAT) -i $(CPP_FILES)
+	$(RUFF) format
+
+tidy: build
+	$(CLANG_TIDY) -p build/release $(TIDY_FILES)
+
+asan:
+	$(CMAKE) --preset asan $(GTEST_OVERRIDE)
+	+$(CMAKE) --build --preset asan
+	$(CTEST) --test-dir build/asan --output-on-failure
+
+perft: build
+	./build/release/tools/quoridor_perft --size 9 --players 2 --walls 10 --depth 3
