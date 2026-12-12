@@ -9,9 +9,15 @@ from pathlib import Path
 _DEPENDENCIES = {
     "quoridor/rules": set(),
     "quoridor/nn": {"quoridor/rules"},
+    "quoridor/mcts": {"quoridor/nn", "quoridor/rules"},
     "quoridor/search": {"quoridor/rules"},
     "quoridor/qtp": {"quoridor/rules", "quoridor/search"},
-    "quoridor/python": {"quoridor/rules", "quoridor/search", "quoridor/nn"},
+    "quoridor/python": {
+        "quoridor/rules",
+        "quoridor/search",
+        "quoridor/nn",
+        "quoridor/mcts",
+    },
     "binary/engine": {"quoridor/qtp"},
     "binary/perft": {"quoridor/rules"},
     "binary/pymod": {"quoridor/python"},

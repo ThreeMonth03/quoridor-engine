@@ -50,6 +50,13 @@ add_library(quoridor_nn STATIC cpp/quoridor/nn/encoding.cpp)
 target_link_libraries(quoridor_nn PUBLIC quoridor_rules)
 set_target_properties(quoridor_nn PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
+add_library(quoridor_mcts STATIC
+    cpp/quoridor/mcts/mcts.cpp
+    cpp/quoridor/mcts/selfplay.cpp
+)
+target_link_libraries(quoridor_mcts PUBLIC quoridor_nn)
+set_target_properties(quoridor_mcts PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
 add_library(quoridor_search STATIC
     cpp/quoridor/search/search.cpp
     cpp/quoridor/search/players.cpp
@@ -57,6 +64,7 @@ add_library(quoridor_search STATIC
 target_link_libraries(quoridor_search PUBLIC quoridor_rules)
 
 find_package(Threads REQUIRED)
+target_link_libraries(quoridor_mcts PRIVATE Threads::Threads)
 add_library(quoridor_qtp STATIC cpp/quoridor/qtp/session.cpp)
 target_link_libraries(quoridor_qtp
     PUBLIC quoridor_rules Threads::Threads
@@ -90,8 +98,9 @@ if(QUORIDOR_BUILD_PYTHON)
     add_library(quoridor_python STATIC
         cpp/quoridor/python/wrap_state.cpp
         cpp/quoridor/python/wrap_nn.cpp
+        cpp/quoridor/python/wrap_mcts.cpp
     )
-    target_link_libraries(quoridor_python PUBLIC quoridor_rules quoridor_nn pybind11::module)
+    target_link_libraries(quoridor_python PUBLIC quoridor_rules quoridor_nn quoridor_mcts pybind11::module)
     set_target_properties(quoridor_python PROPERTIES
         CXX_VISIBILITY_PRESET hidden
         POSITION_INDEPENDENT_CODE ON
@@ -107,6 +116,8 @@ endif()
 if(BUILD_TESTING)
     enable_testing()
     add_executable(quoridor_gtests
+        gtests/test_mcts_search.cpp
+        gtests/test_mcts_selfplay.cpp
         gtests/test_nn_encoding.cpp
         gtests/test_rules_state.cpp
         gtests/test_rules_notation.cpp
@@ -116,7 +127,7 @@ if(BUILD_TESTING)
         gtests/test_qtp_session.cpp
     )
     target_link_libraries(quoridor_gtests PRIVATE
-        quoridor_qtp quoridor_search quoridor_rules quoridor_nn GTest::gtest_main
+        quoridor_qtp quoridor_search quoridor_rules quoridor_nn quoridor_mcts GTest::gtest_main
     )
     include(GoogleTest)
     gtest_discover_tests(quoridor_gtests DISCOVERY_MODE PRE_TEST)

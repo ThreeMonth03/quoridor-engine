@@ -12,6 +12,7 @@ initial scope.
 | `cpp/quoridor/rules/` | Board state, move generation, notation, and perft |
 | `cpp/quoridor/search/` | Search and baseline players |
 | `cpp/quoridor/nn/` | Neural-network encoding: action index, feature planes, symmetry |
+| `cpp/quoridor/mcts/` | Batched PUCT search and the self-play game pool |
 | `cpp/quoridor/qtp/` | Quoridor Text Protocol session |
 | `cpp/quoridor/python/` | pybind11 wrappers |
 | `cpp/binary/engine/` | QTP engine entry point |

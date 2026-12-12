@@ -139,3 +139,86 @@ at `c2` in plane 6 and at `d4` in plane 7 are again `3 / 4`.
 | South | `c3` | `c3` | 12 |
 | South | `a1h` | `a1h` | 25 |
 | South | `d1v` | `d1v` | 53 |
+
+## Self-play
+
+Use `quoridor._core.SelfPlayConfig(size=9, players=2, walls=None,
+max_plies=512, *, full_visits=200, fast_visits=None, full_probability=0.25,
+temperature_plies=15, c_puct=1.5, fpu_reduction=0.25)` with
+`SelfPlayPool(config, games, seed)`. The default wall inventory is 10 per
+seat for two players and 5 per seat for four. The default fast budget is
+one quarter of the full budget, rounded down with a minimum of 1.
+`max_plies=0` allows games without a ply limit.
+
+Allocate reusable NumPy buffers for the evaluator. Both calls require
+C-contiguous arrays. Features, logits, and values require aligned native
+`float32`. The mask may use `bool` or `uint8`. Both collect buffers must be
+writable and disjoint, with a shared positive capacity `B`. Keep the
+buffers available exclusively to the pool for the duration of each call.
+
+```python
+config = _core.SelfPlayConfig(size=5, players=2, walls=4)
+pool = _core.SelfPlayPool(config, games=256, seed=1)
+features = np.empty((1024, 16, 5, 5), dtype=np.float32)
+mask = np.empty((1024, 3 * 5 * 5 + 1), dtype=np.bool_)
+while not pool.done():
+    count = pool.collect(features, mask)
+    if count:
+        logits, probs = evaluate(features[:count], mask[:count])
+        pool.submit(logits, probs)
+    consume(pool.take_samples())
+```
+
+`collect(features_out, mask_out)` fills only the first returned rows with
+canonical features and legal masks. A return of zero means all games
+finished, and there is no batch to submit. Each nonempty collection requires
+one `submit(policy_logits, value_probs)` before the next collection.
+Submit arrays of shapes `(count, 3*n*n+1)` and `(count, 5)`. Apply softmax
+to the network's value logits before submitting. Each value probability
+must be in `[0, 1]` and the sum must be within 0.01 of one. Only legal policy
+logits participate in the policy softmax. They can include negative infinity,
+and a row with all legal logits at negative infinity uses uniform priors.
+A rejected submission leaves the batch available for retry. Tree work in
+both calls releases the Python GIL. A pool creates no worker threads.
+
+PUCT backs up zero-sum values in two-player games using the difference
+between the two valid win probabilities. For four players it backs up
+each seat's win probability plus one quarter of the draw probability,
+and selects moves using the value of the seat to move. Terminal nodes use
+the actual outcome. At each move the pool draws a full or fast visit
+budget, excluding the initial root evaluation from the visit count. A full
+search mixes 25% Dirichlet noise into the root prior with per-action
+concentration `10 / legal_actions`. Moves are sampled proportionally to
+visits for the first `temperature_plies` plies, then selected by highest
+visit count. Fast searches use the same move selection without root noise.
+
+`take_samples()` drains a list of dictionaries from completed games. Each
+full search contributes one example in the original canonical frame. Apply
+any left-right symmetry in the trainer. Fast searches contribute no
+examples.
+
+| Field | Meaning |
+| --- | --- |
+| `features` | Owned `float32` array of shape `(16, n, n)`. |
+| `legal_mask` | Owned `uint8` array of shape `(3*n*n+1,)` with entries 0 or 1. |
+| `policy` | Owned `float32` array of shape `(3*n*n+1,)` containing normalized visits at temperature 1. |
+| `value_category` | Integer category for the final result relative to the sample's mover. A ply-limit draw is category 4. |
+| `players` | Seat count, either 2 or 4. |
+| `full_search` | Boolean, currently always true. |
+
+For single-game search, call `_core.search(state, evaluate, simulations=200)`
+or `_core.search(state, evaluate, time_ms=100)`. The optional keyword
+arguments `batch_size`, `c_puct`, and `fpu_reduction` default to 8, 1.5, and
+0.25. The evaluator receives a batch of features and a `uint8` mask and
+returns a tuple of policy logits and value probabilities with the shapes and
+dtypes above. Search uses a snapshot of the input position and returns
+`(best_action, visit_counts, root_value, pv)`. The action and principal
+variation use board notation, visit counts use the canonical policy
+layout, and `root_value` is a `float32` vector in absolute seat order.
+A finished position yields `None` for the action, zero visits and an empty
+variation. The time limit is checked between selections and batches.
+If the root evaluation uses the entire budget, search returns the
+highest-prior legal action with zero visits.
+
+In C++, include `<quoridor/mcts/mcts.hpp>` or
+`<quoridor/mcts/selfplay.hpp>` and link `quoridor_mcts`.
