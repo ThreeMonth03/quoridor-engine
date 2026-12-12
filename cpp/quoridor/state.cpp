@@ -317,7 +317,7 @@ void GameState::append_walls(ActionList & actions, bool use_paths) const noexcep
     append(ActionKind::VWALL, available.vertical, needs_check.vertical);
 }
 
-void GameState::legal_actions_impl(ActionList & actions, bool use_paths) const noexcept
+void GameState::legal_pawn_actions(ActionList & actions) const noexcept
 {
     actions.clear();
     if (is_terminal())
@@ -330,6 +330,15 @@ void GameState::legal_actions_impl(ActionList & actions, bool use_paths) const n
     {
         actions.push_back({.kind = ActionKind::MOVE, .square = detail::first_square(moves)});
         moves &= moves - 1;
+    }
+}
+
+void GameState::legal_actions_impl(ActionList & actions, bool use_paths) const noexcept
+{
+    legal_pawn_actions(actions);
+    if (is_terminal())
+    {
+        return;
     }
     if (m_walls_remaining[m_current_player] > 0)
     {

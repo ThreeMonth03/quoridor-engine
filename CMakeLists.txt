@@ -75,14 +75,32 @@ set_target_properties(quoridor_perft PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tools"
 )
 
+# Search, baseline players and the text protocol share the rules core.
+find_package(Threads REQUIRED)
+add_library(quoridor_play STATIC
+    cpp/quoridor/search.cpp
+    cpp/quoridor/players.cpp
+    cpp/quoridor/qtp.cpp
+)
+target_link_libraries(quoridor_play PUBLIC quoridor_core Threads::Threads)
+
+add_executable(quoridor_engine tools/engine.cpp)
+target_link_libraries(quoridor_engine PRIVATE quoridor_play)
+set_target_properties(quoridor_engine PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tools"
+)
+
 if(BUILD_TESTING)
     enable_testing()
     add_executable(quoridor_gtests
         gtests/test_state.cpp
         gtests/test_notation.cpp
         gtests/test_perft.cpp
+        gtests/test_search.cpp
+        gtests/test_search_strength.cpp
+        gtests/test_qtp.cpp
     )
-    target_link_libraries(quoridor_gtests PRIVATE quoridor_core GTest::gtest_main)
+    target_link_libraries(quoridor_gtests PRIVATE quoridor_play GTest::gtest_main)
     include(GoogleTest)
     gtest_discover_tests(quoridor_gtests DISCOVERY_MODE PRE_TEST)
 endif()
