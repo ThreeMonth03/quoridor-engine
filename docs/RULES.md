@@ -124,8 +124,13 @@ removed.
 
 A player MUST pass when they have no legal pawn move and no legal wall
 placement, and MAY NOT pass otherwise. Passing changes nothing but the player
-to move and the ply count. This can happen in both 2- and 4-player games when
-pawns and walls enclose a pawn that has no walls left.
+to move and the ply count.
+
+With 4 players a forced pass happens when pawns and walls enclose a pawn
+whose player has no legal wall placement. With 2 players it cannot happen:
+a pawn without a move would need the opponent as its only open neighbour,
+with no open edge beyond the opponent, which closes both pawns into two
+adjacent squares that cannot touch both goal rows.
 
 ## End of the game
 
