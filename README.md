@@ -11,6 +11,7 @@ initial scope.
 | --- | --- |
 | `cpp/quoridor/rules/` | Board state, move generation, notation, and perft |
 | `cpp/quoridor/search/` | Search and baseline players |
+| `cpp/quoridor/nn/` | Neural-network encoding: action index, feature planes, symmetry |
 | `cpp/quoridor/qtp/` | Quoridor Text Protocol session |
 | `cpp/quoridor/python/` | pybind11 wrappers |
 | `cpp/binary/engine/` | QTP engine entry point |
@@ -22,12 +23,14 @@ initial scope.
 | `quoridor/arena/configs/` | Built-in arena configurations |
 | `contrib/ci/` | CI tools and Python requirements |
 | `contrib/lint/` | C++ dependency checks |
+| `contrib/benchmark/` | Throughput measurements |
 | `contrib/external/` | Third-party engine adapters |
 | `gtests/` | C++ tests named by domain |
 | `tests/reference/` | Python reference rules tests |
 | `tests/differential/` | C++ and Python rules comparison |
 | `tests/qtp/` | QTP client and conformance tests |
 | `tests/arena/` | Tournament and ratings tests |
+| `tests/nn/` | Neural-network encoding tests |
 | `tests/contrib/` | Developer tooling tests |
 | `docs/` | Rules, protocol, and arena guides |
 
@@ -42,6 +45,7 @@ The engine and perft executables are in `build/release/bin/`.
 - Rules and move notation in [docs/RULES.md](docs/RULES.md)
 - Text protocol and conformance checks in [docs/PROTOCOL.md](docs/PROTOCOL.md)
 - Engine tournaments in [docs/ARENA.md](docs/ARENA.md)
+- Neural-network encoding contract in [docs/NN.md](docs/NN.md)
 - Development workflow in [CONTRIBUTING.md](CONTRIBUTING.md)
 - Code and documentation conventions in [STYLE.md](STYLE.md)
 - Agent coordination in [AGENTS.md](AGENTS.md)

@@ -1,0 +1,141 @@
+# Neural-network encoding
+
+Use this contract to exchange positions and training targets between the C++
+engine and Python. The layout is the same on every supported board size
+(`3 <= n <= 9`) and uses the coordinates, seats, and notation in
+[RULES.md](RULES.md).
+
+## Canonical frame
+
+Rotate the board so the player to move is South and their goal is the north
+edge. In a two-player game, rotate by zero or two quarter turns for seats 0
+and 1 respectively. In a four-player game, rotate by `k` quarter turns
+counter-clockwise for seat `k`. One counter-clockwise quarter turn maps a
+square `(x, y)` to `(n - 1 - y, x)`. For wall anchors, the same turn maps
+`(x, y)` to `(n - 2 - y, x)` and exchanges horizontal and vertical. A wall's
+center is at the north-east corner of its anchor square, which accounts for
+the different offset.
+
+Relative seat `r` is absolute seat `(current_player + r) % players`. Relative
+seat 0 always has the north goal. The remaining goals are south in two-player
+games and east, south, west in four-player games. Array row `y = 0` is the
+south edge of the canonical board. This applies to terminal states as well.
+
+## Policy
+
+The flat policy has `3 * n * n + 1` entries. The index within a plane is
+`plane * n * n + y * n + x` using canonical coordinates.
+
+| Plane | Action |
+| --- | --- |
+| 0 | Move the pawn to `(x, y)`, including jumps. |
+| 1 | Place a horizontal wall at anchor `(x, y)`. |
+| 2 | Place a vertical wall at anchor `(x, y)`. |
+
+The last entry (`3 * n * n`) is `pass`. Wall plane entries with `x = n - 1`
+or `y = n - 1` are padding. They are always masked off. The legal mask is
+true exactly for the legal actions of the input position and all false for a
+finished game. Index conversion uses the geometry alone. For example, `pass`
+has an index in every position. Use the mask to test legality. An out-of-range
+index or a wall padding index cannot be decoded.
+
+## Features
+
+Each position becomes a contiguous `float32` tensor of shape `(16, n, n)` in
+`(plane, y, x)` order.
+
+| Planes | Contents |
+| --- | --- |
+| 0-3 | One pawn per relative seat. Its square is 1 and all other squares are 0. |
+| 4-5 | Placed horizontal and vertical walls, respectively. Placed anchors are 1 and all other entries are 0, including padding. |
+| 6-9 | Distance from each square to the relative seat's goal, ignoring all pawns and respecting placed walls. The distance is the shortest path length divided by `n - 1`. Goals are 0, detours can exceed 1, and unreachable squares are -1. |
+| 10-13 | Walls left per relative seat, divided by 10 and broadcast across the plane. |
+| 14 | Board mask. Every square of the encoded board is 1. |
+| 15 | 1 in a four-player game and 0 in a two-player game, broadcast across the plane. |
+
+Absent seats in two-player games have zero pawn, distance, and wall count
+planes. Each example uses its own board size. A caller that pads examples
+for training must also pad the board mask with zeros and account for the
+per-size layout of the policy.
+
+## Value target
+
+Use five categories in order `relative seat 0 win`, `relative seat 1 win`,
+`relative seat 2 win`, `relative seat 3 win`, `draw`. For a win, use
+`(winner - current_player + players) % players`, where `current_player` is
+the mover of the position being labeled and `winner` is the eventual
+absolute winning seat. The draw category is always 4. Categories 2 and 3
+are unused in two-player games. The category can be used as a class index or
+as the location of the 1 in a one-hot target.
+
+## Left-right symmetry
+
+Reflect canonical squares by `x -> n - 1 - x` and valid wall anchors by
+`x -> n - 2 - x`. The reflection preserves `y`, orientation, `pass`, and
+each wall padding slot. Apply it to the policy and legal mask, and to the
+spatial coordinates of all feature planes. In four-player games, also swap
+relative seats 1 and 3 in the pawn, distance, and wall count planes and in
+the value target. Seats 0 and 2, the draw category, and the order of the
+two seats in two-player games are fixed. Applying the mirror twice restores
+the original arrays.
+
+## APIs
+
+In C++, include `<quoridor/nn/encoding.hpp>` and link `quoridor_nn`.
+`quoridor::nn` provides action index conversion, feature and legal mask
+encoding into caller-owned spans, value category encoding, and mirror
+helpers. Use `policy_size(n)` for the policy length and `FEATURE_PLANES`
+for the channel count. `value_index(state, winner)` takes `-1` for a draw.
+
+In Python, `quoridor._core` exposes the following API. The array operations
+require NumPy at runtime.
+
+| Call | Result |
+| --- | --- |
+| `state.features()` | New `float32` array of shape `(16, n, n)`. |
+| `state.policy_mask()` | New `bool` array of shape `(3 * n * n + 1,)`. |
+| `state.action_index(notation)` | Canonical policy index of a board-notation string. |
+| `state.action_from_index(index)` | Board-notation string in the original frame. |
+| `action_to_index(state, action)` | Canonical policy index of a `_core.Action` such as the result of `parse_action`. |
+| `index_to_action(state, index)` | `_core.Action` in the original frame. |
+| `value_index(state, winner)` | Value category for an absolute seat `winner` or `None` for draw. |
+| `encode_batch(states, features, legal_mask)` | Fill two NumPy arrays in place and return `None`. |
+| `mirror_features(features)` | New mirrored `float32` feature array, shape `(..., 16, n, n)`. |
+| `mirror_policy(policy, n)` | New mirrored array, shape `(..., 3 * n * n + 1)`, preserving dtype. Accepts policies or masks. |
+| `mirror_value(value, players)` | New mirrored array, shape `(..., 5)`, preserving dtype. Pass `players` as 2 or 4. |
+
+`encode_batch` takes a list of `B` `GameState` objects of one board size.
+Their player counts and other configuration fields may differ. Supply
+`features` as a native `float32` array of shape `(B, 16, n, n)` and
+`legal_mask` as a `bool` or `uint8` array of shape `(B, 3 * n * n + 1)`.
+The output arrays must be writable, aligned, C-contiguous, and disjoint.
+Invalid buffers and invalid list entries raise `ValueError` before either
+array is filled. An empty list with matching zero-length arrays is valid.
+The binding snapshots the input states before releasing the GIL. Keep the
+output storage available exclusively to the encoder until the call returns.
+The feature mirror accepts aligned, C-contiguous inputs and reads each
+example's player count from plane 15.
+
+## Worked 5x5 example
+
+Start a two-player game with three walls per seat. After `c2 c4 a2h`, North
+is to move. In the 180-degree canonical frame, North's pawn is at `c2`
+(plane 0), South's is at `c4` (plane 1), and the horizontal wall is at `d3`
+(plane 4). North has three walls and South has two, so planes 10 and 11 are
+filled with `0.3` and `0.2`. The distance values at the pawn locations in
+their respective planes (6 and 7) are each `3 / 4`. Planes 2, 3, 5, 8, 9,
+12, 13, and 15 are zero, and plane 14 is one throughout.
+
+If North plays `d4`, South moves next. In South's frame the pawns in planes
+0 and 1 are at `c2` and `d4`, the horizontal wall in plane 4 is at `a2`, and
+the constant wall counts in planes 10 and 11 are `0.2` and `0.3`. The values
+at `c2` in plane 6 and at `d4` in plane 7 are again `3 / 4`.
+
+| Mover | Legal action in board notation | Action in canonical frame | Index |
+| --- | --- | --- | --- |
+| North | `d4` | `b2` | 6 |
+| North | `a1h` | `d4h` | 43 |
+| North | `d1v` | `a4v` | 65 |
+| South | `c3` | `c3` | 12 |
+| South | `a1h` | `a1h` | 25 |
+| South | `d1v` | `d1v` | 53 |
