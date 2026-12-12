@@ -4,17 +4,21 @@ From the repository root, use Python 3.12 or newer to run the reference
 baseline. The 5x5 game has a short ply limit for a quick smoke test.
 
 ```sh
-python -m quoridor.arena --config arena/baselines.toml \
+python -m quoridor.arena --config baselines \
     --games 20 --seed 1 --jobs 2 --out runs/reference-arena --json
 ```
 
-Once the C++ QTP executable is available at the path in the configuration,
+Run `make build` to produce `build/release/bin/quoridor_engine`, then
 run the 9x9 comparison with the same entry point.
 
 ```sh
-python -m quoridor.arena --config arena/cpp-baselines.toml \
+python -m quoridor.arena --config cpp-baselines \
     --games 200 --seed 1 --jobs 2 --out runs/cpp-arena --json
 ```
+
+The built-in configurations live in `quoridor/arena/configs/`. Pass a
+built-in name without `.toml` or a path to a TOML file. An existing path
+takes precedence over a built-in name.
 
 The `[game]` table sets the board and ply limit. The `[arena]` table sets the
 game count, opening plies, schedule seed, and rating anchor. Each `[[engines]]`

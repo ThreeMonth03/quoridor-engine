@@ -43,6 +43,9 @@ access controls. Do not claim identity or permission isolation that is absent.
 - The C++ core and the Python reference rules are independent
   implementations of the same specification. Do not port one into the
   other: a shared misreading defeats the differential test.
+- Keep C++ library changes in their domain under `cpp/quoridor/` and
+  entry points under `cpp/binary/`. See [STYLE.md](STYLE.md) for the
+  dependency rules checked by `make lint`.
 - Resolve routine conflicts autonomously. You may revise, split, merge or
   reorder Issues while preserving the objective. Record the previous plan,
   reason, replacement and effect on dependent work. Do not weaken a

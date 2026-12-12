@@ -16,7 +16,9 @@ from quoridor.arena.records import count_end_reasons, write_records
 from quoridor.reference.rules import Config, apply_action, new_game
 
 _STUB = Path(__file__).parents[1] / "qtp" / "engine_stub.py"
-_BASELINES = Path(__file__).parents[2] / "arena" / "baselines.toml"
+_BASELINES = (
+    Path(__file__).parents[2] / "quoridor/arena/configs/baselines.toml"
+)
 
 
 def _engine(name, player):
@@ -179,9 +181,10 @@ def test_four_player_forfeit_only_counts_against_loser():
     )
 
 
-def test_cli_produces_records_and_json_table(tmp_path, monkeypatch):
+@pytest.mark.parametrize("config", [_BASELINES, "baselines"])
+def test_cli_produces_records_and_json_table(tmp_path, monkeypatch, config):
     monkeypatch.setenv("PATH", "")
-    result = _run_cli(_BASELINES, tmp_path)
+    result = _run_cli(config, tmp_path)
     assert result.returncode == 0, result.stderr
     assert "0 (anchor)" in result.stdout
     assert "Wins  Draws  Losses" in result.stdout

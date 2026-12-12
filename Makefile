@@ -9,8 +9,8 @@ RUFF ?= ruff
 
 GTEST_SOURCE_DIR ?=
 GTEST_OVERRIDE = $(if $(GTEST_SOURCE_DIR),-DFETCHCONTENT_SOURCE_DIR_GOOGLETEST="$(GTEST_SOURCE_DIR)")
-CPP_FILES = $(shell find cpp gtests tools -type f \( -name '*.cpp' -o -name '*.hpp' \) | sort)
-TIDY_FILES = $(shell find cpp tools -type f -name '*.cpp' | sort)
+CPP_FILES = $(shell find cpp gtests -type f \( -name '*.cpp' -o -name '*.hpp' \) | sort)
+TIDY_FILES = $(shell find cpp -type f -name '*.cpp' | sort)
 
 .PHONY: build gtest pytest test lint format tidy asan perft
 
@@ -30,6 +30,7 @@ test: gtest
 	+$(MAKE) pytest
 
 lint:
+	$(PYTHON) contrib/lint/check_layers.py
 	$(CLANG_FORMAT) --dry-run -Werror $(CPP_FILES)
 	$(RUFF) check
 	$(RUFF) format --check
@@ -47,4 +48,4 @@ asan:
 	$(CTEST) --test-dir build/asan --output-on-failure
 
 perft: build
-	./build/release/tools/quoridor_perft --size 9 --players 2 --walls 10 --depth 3
+	./build/release/bin/quoridor_perft --size 9 --players 2 --walls 10 --depth 3

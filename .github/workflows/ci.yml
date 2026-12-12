@@ -30,8 +30,10 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install CI tools
-        run: python -m pip install -r requirements-ci.txt
+        run: python -m pip install -r contrib/ci/requirements.txt
       - name: Build Release and run tests
+        env:
+          QUORIDOR_ENGINE: build/release/bin/quoridor_engine
         run: make build gtest pytest
 
   sanitizer:
@@ -58,8 +60,8 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install CI tools
-        run: python -m pip install -r requirements-ci.txt
-      - name: Check formatting and lint Python
+        run: python -m pip install -r contrib/ci/requirements.txt
+      - name: Check C++ layering, formatting and Python lint
         run: make lint
       - name: Run clang-tidy
         run: make tidy

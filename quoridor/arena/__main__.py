@@ -12,6 +12,13 @@ from quoridor.arena.match import ArenaSetupError, run_matches
 from quoridor.arena.records import count_end_reasons, write_records
 
 
+def _config_path(value: str) -> Path:
+    path = Path(value)
+    if value == path.name and not path.suffix and not path.exists():
+        return Path(__file__).with_name("configs") / f"{value}.toml"
+    return path
+
+
 def _rating_text(rating: Rating) -> str:
     if rating.status == "anchor":
         return "0 (anchor)"
@@ -39,7 +46,7 @@ def _print_table(
 def main() -> None:
     """Run games, print ratings, and write JSONL and optional JSON output."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", required=True, type=Path)
+    parser.add_argument("--config", required=True, help="TOML path or name")
     parser.add_argument("--games", type=int, help="Override the game count")
     parser.add_argument("--jobs", type=int, default=1, help="Concurrent games")
     parser.add_argument("--seed", type=int, help="Override the schedule seed")
@@ -49,7 +56,9 @@ def main() -> None:
     )
     args = parser.parse_args()
     try:
-        config = load_config(args.config, games=args.games, seed=args.seed)
+        config = load_config(
+            _config_path(args.config), games=args.games, seed=args.seed
+        )
         records = list(run_matches(config, jobs=args.jobs))
         args.out.mkdir(parents=True, exist_ok=True)
         write_records(args.out / "games.jsonl", records)

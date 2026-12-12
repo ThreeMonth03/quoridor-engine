@@ -35,14 +35,35 @@ if(QUORIDOR_SANITIZERS)
     add_link_options(-fsanitize=address,undefined)
 endif()
 
-add_library(quoridor_core STATIC
-    cpp/quoridor/state.cpp
-    cpp/quoridor/notation.cpp
-    cpp/quoridor/perft.cpp
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
+add_library(quoridor_rules STATIC
+    cpp/quoridor/rules/state.cpp
+    cpp/quoridor/rules/notation.cpp
+    cpp/quoridor/rules/perft.cpp
 )
-target_include_directories(quoridor_core PUBLIC cpp)
-target_compile_features(quoridor_core PUBLIC cxx_std_20)
-set_target_properties(quoridor_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(quoridor_rules PUBLIC cpp)
+target_compile_features(quoridor_rules PUBLIC cxx_std_20)
+set_target_properties(quoridor_rules PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+add_library(quoridor_search STATIC
+    cpp/quoridor/search/search.cpp
+    cpp/quoridor/search/players.cpp
+)
+target_link_libraries(quoridor_search PUBLIC quoridor_rules)
+
+find_package(Threads REQUIRED)
+add_library(quoridor_qtp STATIC cpp/quoridor/qtp/session.cpp)
+target_link_libraries(quoridor_qtp
+    PUBLIC quoridor_rules Threads::Threads
+    PRIVATE quoridor_search
+)
+
+add_executable(quoridor_engine cpp/binary/engine/engine.cpp)
+target_link_libraries(quoridor_engine PRIVATE quoridor_qtp)
+
+add_executable(quoridor_perft cpp/binary/perft/perft.cpp)
+target_link_libraries(quoridor_perft PRIVATE quoridor_rules)
 
 find_package(Python COMPONENTS Interpreter Development.Module QUIET)
 if(Python_FOUND)
@@ -62,45 +83,33 @@ if(QUORIDOR_BUILD_PYTHON)
     endif()
     set(QUORIDOR_PYTHON_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/quoridor"
         CACHE PATH "Output directory for the quoridor._core extension")
-    pybind11_add_module(_core cpp/quoridor/python/bindings.cpp)
-    target_link_libraries(_core PRIVATE quoridor_core)
+    add_library(quoridor_python STATIC cpp/quoridor/python/wrap_state.cpp)
+    target_link_libraries(quoridor_python PUBLIC quoridor_rules pybind11::module)
+    set_target_properties(quoridor_python PROPERTIES
+        CXX_VISIBILITY_PRESET hidden
+        POSITION_INDEPENDENT_CODE ON
+    )
+
+    pybind11_add_module(_core cpp/binary/pymod/module.cpp)
+    target_link_libraries(_core PRIVATE quoridor_python)
     set_target_properties(_core PROPERTIES
         LIBRARY_OUTPUT_DIRECTORY "${QUORIDOR_PYTHON_OUTPUT_DIR}"
     )
 endif()
 
-add_executable(quoridor_perft tools/perft.cpp)
-target_link_libraries(quoridor_perft PRIVATE quoridor_core)
-set_target_properties(quoridor_perft PROPERTIES
-    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tools"
-)
-
-# Search, baseline players and the text protocol share the rules core.
-find_package(Threads REQUIRED)
-add_library(quoridor_play STATIC
-    cpp/quoridor/search.cpp
-    cpp/quoridor/players.cpp
-    cpp/quoridor/qtp.cpp
-)
-target_link_libraries(quoridor_play PUBLIC quoridor_core Threads::Threads)
-
-add_executable(quoridor_engine tools/engine.cpp)
-target_link_libraries(quoridor_engine PRIVATE quoridor_play)
-set_target_properties(quoridor_engine PROPERTIES
-    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tools"
-)
-
 if(BUILD_TESTING)
     enable_testing()
     add_executable(quoridor_gtests
-        gtests/test_state.cpp
-        gtests/test_notation.cpp
-        gtests/test_perft.cpp
+        gtests/test_rules_state.cpp
+        gtests/test_rules_notation.cpp
+        gtests/test_rules_perft.cpp
         gtests/test_search.cpp
         gtests/test_search_strength.cpp
-        gtests/test_qtp.cpp
+        gtests/test_qtp_session.cpp
     )
-    target_link_libraries(quoridor_gtests PRIVATE quoridor_play GTest::gtest_main)
+    target_link_libraries(quoridor_gtests PRIVATE
+        quoridor_qtp quoridor_search quoridor_rules GTest::gtest_main
+    )
     include(GoogleTest)
     gtest_discover_tests(quoridor_gtests DISCOVERY_MODE PRE_TEST)
 endif()

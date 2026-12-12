@@ -196,3 +196,13 @@ The engine exits. It MAY print `ok` first.
 < ok size=9 players=2 walls=10 max_plies=0 ply=2 to_move=0 result=ongoing winner=- pawns=e2,e8 walls_left=10,10 distances=7,7 placed=- record=e2,e8
 > quit
 ```
+
+## Conformance tests
+
+Build the C++ engine with `make build`, then run the suite against
+both the C++ and reference engines.
+
+```sh
+QUORIDOR_ENGINE=build/release/bin/quoridor_engine \
+    python -m pytest tests/qtp/test_conformance.py
+```
