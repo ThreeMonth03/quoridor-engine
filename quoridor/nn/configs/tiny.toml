@@ -1,0 +1,28 @@
+seed = 27
+generations = 8
+device = "auto"
+cpu_threads = 4
+
+[model]
+blocks = 2
+channels = 32
+
+[self_play]
+size = 3
+players = 2
+walls = 1
+max_plies = 24
+games = 32
+pools = 2
+batch_size = 128
+full_visits = 16
+full_probability = 1.0
+temperature_plies = 6
+
+[training]
+batch_size = 64
+replay_samples = 2048
+shard_size = 256
+train_to_sample = 8.0
+learning_rate = 0.003
+weight_decay = 0.0001

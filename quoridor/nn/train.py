@@ -1,0 +1,295 @@
+"""Train a Quoridor network from batched Monte Carlo self-play."""
+
+import argparse
+import csv
+import fcntl
+import os
+from contextlib import contextmanager
+from dataclasses import asdict, replace
+from itertools import islice
+from pathlib import Path
+
+import numpy as np
+import torch
+
+from quoridor.nn.config import RunConfig, load_config
+from quoridor.nn.model import Network, training_loss
+from quoridor.nn.replay import ReplayBuffer
+from quoridor.nn.selfplay import (
+    Evaluator,
+    feature_tensor,
+    resolve_device,
+    self_play,
+)
+
+CHECKPOINT_VERSION = 1
+LOSS_FIELDS = (
+    "loss",
+    "policy_loss",
+    "value_loss",
+    "policy_entropy",
+    "value_accuracy",
+)
+CSV_FIELDS = (
+    "generation",
+    "step",
+    "samples",
+    "replay_cursor",
+    *LOSS_FIELDS,
+    "self_play_seconds",
+    "evaluator_seconds",
+    "pool_wait_seconds",
+    "positions_per_second",
+    "leaves_per_second",
+    "mean_eval_batch",
+    "games_per_second",
+    "average_game_length",
+    "draw_rate",
+)
+
+
+@contextmanager
+def _lock_run(directory: Path):
+    directory.mkdir(parents=True, exist_ok=True)
+    descriptor = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError(f"run is already in use: {directory}") from None
+        yield
+    finally:
+        os.close(descriptor)
+
+
+def _read_history(path: Path, generation: int) -> list[dict]:
+    if generation == 0:
+        return []
+    with path.open(newline="") as source:
+        history = list(islice(csv.DictReader(source), generation))
+    if [row["generation"] for row in history] != list(
+        map(str, range(1, generation + 1))
+    ):
+        raise ValueError(
+            "metrics.csv does not cover the committed generations"
+        )
+    return history
+
+
+def _write_history(path: Path, history: list[dict]) -> None:
+    temporary = path.with_suffix(".tmp")
+    with temporary.open("w", newline="") as destination:
+        writer = csv.DictWriter(destination, CSV_FIELDS, lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(history)
+    temporary.replace(path)
+
+
+class Trainer:
+    """Manage model updates, replay, and committed generation boundaries."""
+
+    def __init__(
+        self, config: RunConfig, directory: Path, checkpoint: dict | None
+    ) -> None:
+        self.config = config
+        self.directory = directory
+        # Set before any CUDA linear algebra for reproducible continuation.
+        os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+        self.device = resolve_device(config.device)
+        self.use_amp = self.device.type == "cuda"
+        torch.set_num_threads(config.cpu_threads)
+        torch.use_deterministic_algorithms(True)
+        torch.manual_seed(config.seed)
+        self.rng = np.random.default_rng(config.seed)
+        self.identity = asdict(config)
+        del self.identity["generations"]
+        self.identity["device"] = self.device.type
+        self.model = Network(**asdict(config.model)).to(self.device)
+        if self.use_amp:
+            self.model.to(memory_format=torch.channels_last)
+        settings = config.training
+        self.optimizer = torch.optim.AdamW(
+            self.model.parameters(),
+            lr=settings.learning_rate,
+            weight_decay=settings.weight_decay,
+        )
+        self.scaler = torch.amp.GradScaler("cuda", enabled=self.use_amp)
+        self.generation = self.step = 0
+        self.training_credit = 0.0
+        cursor = 0
+        if checkpoint is not None:
+            self._restore(checkpoint)
+            cursor = checkpoint["replay_cursor"]
+        self.metrics = directory / "metrics.csv"
+        self.history = _read_history(self.metrics, self.generation)
+        self.replay = ReplayBuffer(
+            directory / "replay",
+            settings.replay_samples,
+            settings.shard_size,
+            cursor,
+        )
+        _write_history(self.metrics, self.history)
+        if checkpoint is None:
+            self._save()
+
+    def _restore(self, checkpoint: dict) -> None:
+        if checkpoint["version"] != CHECKPOINT_VERSION:
+            raise ValueError("unsupported training checkpoint version")
+        if checkpoint["config"] != self.identity:
+            raise ValueError("run settings differ from the checkpoint")
+        self.model.load_state_dict(checkpoint["model"])
+        self.optimizer.load_state_dict(checkpoint["optimizer"])
+        self.scaler.load_state_dict(checkpoint["scaler"])
+        self.generation = checkpoint["generation"]
+        self.step = checkpoint["step"]
+        self.training_credit = checkpoint["training_credit"]
+        self.rng.bit_generator.state = checkpoint["numpy_rng"]
+        torch.set_rng_state(checkpoint["torch_rng"])
+        if self.use_amp:
+            torch.cuda.set_rng_state(checkpoint["cuda_rng"], self.device)
+
+    def _save(self) -> None:
+        checkpoint = {
+            "version": CHECKPOINT_VERSION,
+            "config": self.identity,
+            "model": self.model.state_dict(),
+            "optimizer": self.optimizer.state_dict(),
+            "scaler": self.scaler.state_dict(),
+            "generation": self.generation,
+            "step": self.step,
+            "replay_cursor": self.replay.cursor,
+            "training_credit": self.training_credit,
+            "numpy_rng": self.rng.bit_generator.state,
+            "torch_rng": torch.get_rng_state(),
+            "cuda_rng": (
+                torch.cuda.get_rng_state(self.device) if self.use_amp else None
+            ),
+        }
+        path = self.directory / f"ckpt-{self.generation:04d}.pt"
+        temporary = path.with_suffix(".tmp")
+        torch.save(checkpoint, temporary)
+        temporary.replace(path)
+
+    def _train(self, new_samples: int) -> dict[str, float]:
+        settings = self.config.training
+        batch_size = settings.batch_size
+        self.training_credit += new_samples * settings.train_to_sample
+        steps = int(self.training_credit // batch_size)
+        self.training_credit -= steps * batch_size
+        if not steps:
+            return {}
+        self.model.train()
+        totals = torch.zeros(len(LOSS_FIELDS), device=self.device)
+        for _ in range(steps):
+            batch = self.replay.sample(batch_size, self.rng)
+            self.optimizer.zero_grad(set_to_none=True)
+            features = feature_tensor(batch["features"], self.device)
+            with torch.autocast(
+                self.device.type, dtype=torch.float16, enabled=self.use_amp
+            ):
+                policy, value = self.model(features)
+            losses = training_loss(
+                policy,
+                value,
+                torch.from_numpy(batch["legal_mask"]).to(self.device),
+                torch.from_numpy(batch["policy"]).to(self.device),
+                torch.from_numpy(batch["value_category"]).to(self.device),
+            )
+            total = losses.total
+            self.scaler.scale(total).backward()
+            self.scaler.step(self.optimizer)
+            self.scaler.update()
+            totals += torch.stack(
+                (
+                    total.detach(),
+                    losses.policy.detach(),
+                    losses.value.detach(),
+                    losses.policy_entropy,
+                    losses.value_accuracy,
+                )
+            )
+        self.step += steps
+        return dict(zip(LOSS_FIELDS, (totals / steps).tolist(), strict=True))
+
+    def generation_step(self) -> dict:
+        """Generate games, update the model, and commit the results."""
+        settings = self.config.self_play
+        result = self_play(
+            settings, Evaluator(self.model, self.device), self.rng
+        )
+        self.replay.append(result.samples)
+        count = len(result.samples)
+        losses = self._train(count)
+        self.generation += 1
+        row = {
+            "generation": self.generation,
+            "step": self.step,
+            "samples": count,
+            "replay_cursor": self.replay.cursor,
+            "self_play_seconds": result.elapsed,
+            "evaluator_seconds": result.evaluator_seconds,
+            "pool_wait_seconds": result.pool_wait_seconds,
+            "positions_per_second": count / result.elapsed,
+            "leaves_per_second": result.leaves / result.elapsed,
+            "mean_eval_batch": result.leaves / result.batches,
+            "games_per_second": result.games / result.elapsed,
+            "average_game_length": result.plies / result.games,
+            "draw_rate": result.draws / result.games,
+            **losses,
+        }
+        self.history.append(row)
+        _write_history(self.metrics, self.history)
+        self._save()
+        self.replay.prune()
+        return row
+
+
+def _latest_checkpoint(directory: Path) -> dict:
+    paths = directory.glob("ckpt-*.pt")
+    latest = max(paths, key=lambda path: int(path.stem[5:]), default=None)
+    if latest is None:
+        raise ValueError(f"no checkpoint in {directory}")
+    return torch.load(latest, map_location="cpu", weights_only=True)
+
+
+def run(config: RunConfig, directory: Path, *, resume: bool = False) -> None:
+    """Run self-play and training in the given directory."""
+    with _lock_run(directory):
+        if not resume and any(directory.iterdir()):
+            raise ValueError(f"run directory is not empty: {directory}")
+        checkpoint = _latest_checkpoint(directory) if resume else None
+        trainer = Trainer(config, directory, checkpoint)
+        while trainer.generation < config.generations:
+            row = trainer.generation_step()
+            loss = f"{row['loss']:.4f}" if "loss" in row else "n/a"
+            print(
+                f"generation={row['generation']} step={row['step']} "
+                f"samples={row['samples']} loss={loss} "
+                f"positions/s={row['positions_per_second']:.1f}",
+                flush=True,
+            )
+
+
+def main() -> None:
+    """Read command-line settings and start or resume one training run."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", required=True, type=Path)
+    parser.add_argument("--run", required=True, type=Path)
+    parser.add_argument("--device", choices=("auto", "cpu", "cuda"))
+    parser.add_argument("--generations", type=int)
+    parser.add_argument("--resume", action="store_true")
+    args = parser.parse_args()
+    overrides = {
+        name: getattr(args, name)
+        for name in ("device", "generations")
+        if getattr(args, name) is not None
+    }
+    try:
+        config = replace(load_config(args.config), **overrides)
+        run(config, args.run, resume=args.resume)
+    except (TypeError, ValueError, OSError) as error:
+        parser.error(str(error))
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,26 @@
+[game]
+size = 5
+players = 2
+walls = 4
+max_plies = 96
+
+[arena]
+games = 20
+seed = 1
+opening_plies = 4
+anchor = "search"
+
+[[engines]]
+name = "nn"
+command = [
+    "{python}", "-m", "quoridor.nn.engine",
+    "--checkpoint", "CHECKPOINT.pt", "--device", "cpu",
+]
+options = { player = "search" }
+go = { movetime = 200 }
+
+[[engines]]
+name = "search"
+command = ["build/release/bin/quoridor_engine"]
+options = { player = "search" }
+go = { movetime = 200 }
