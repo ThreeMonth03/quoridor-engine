@@ -46,3 +46,28 @@ def test_policy_loss_excludes_illegal_actions_and_terminal_rows():
     expected_grad = torch.tensor([[-0.25, 0.0, 0.25], [0.0, 0.0, 0.0]])
     torch.testing.assert_close(policy.grad, expected_grad)
     assert torch.isfinite(value.grad).all()
+
+
+def test_opponent_policy_loss_uses_reply_mask_and_ignores_missing_rows():
+    logits = torch.tensor(
+        [[0.0, 1000.0, 0.0], [float("nan"), 3.0, 0.0]], requires_grad=True
+    )
+    mask = torch.tensor([[1, 0, 1], [0, 0, 0]], dtype=torch.uint8)
+    target = torch.tensor([[0.75, 0.0, 0.25], [0.0, 0.0, 0.0]])
+    loss = model.opponent_policy_loss(logits, mask, target)
+    torch.testing.assert_close(loss, torch.tensor(2.0).log())
+    loss.backward()
+    torch.testing.assert_close(
+        logits.grad, torch.tensor([[-0.25, 0.0, 0.25], [0.0, 0.0, 0.0]])
+    )
+    assert model.opponent_policy_loss(logits, mask * 0, target * 0) == 0
+
+
+def test_moves_left_loss_regresses_sigmoid_and_ignores_missing_rows():
+    logits = torch.tensor([0.0, float("nan")], requires_grad=True)
+    target = torch.tensor([0.25, -1.0])
+    loss = model.moves_left_loss(logits, target)
+    torch.testing.assert_close(loss, torch.tensor(0.0625))
+    loss.backward()
+    torch.testing.assert_close(logits.grad, torch.tensor([0.125, 0.0]))
+    assert model.moves_left_loss(logits, torch.full_like(target, -1)) == 0

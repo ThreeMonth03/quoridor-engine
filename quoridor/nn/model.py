@@ -27,7 +27,14 @@ class ResidualBlock(nn.Module):
 class Network(nn.Module):
     """Use the same weights on all board sizes in the NN encoding."""
 
-    def __init__(self, blocks: int, channels: int) -> None:
+    def __init__(
+        self,
+        blocks: int,
+        channels: int,
+        *,
+        aux_opponent_policy: bool = False,
+        aux_moves_left: bool = False,
+    ) -> None:
         super().__init__()
         self.trunk = nn.Sequential(
             nn.Conv2d(16, channels, 3, padding=1, bias=False),
@@ -42,16 +49,48 @@ class Network(nn.Module):
             nn.ReLU(),
             nn.Linear(channels, 5),
         )
+        self.opponent_policy = (
+            nn.Conv2d(channels, 3, 1) if aux_opponent_policy else None
+        )
+        self.opponent_pass_logit = (
+            nn.Linear(channels, 1) if aux_opponent_policy else None
+        )
+        self.moves_left = (
+            nn.Linear(2 * channels, 1) if aux_moves_left else None
+        )
 
-    def forward(self, features: Tensor) -> tuple[Tensor, Tensor]:
+    def forward(
+        self, features: Tensor, *, auxiliary: bool = False
+    ) -> (
+        tuple[Tensor, Tensor]
+        | tuple[Tensor, Tensor, Tensor | None, Tensor | None]
+    ):
+        """Predict policy and value, with optional logits for training."""
         spatial = self.trunk(features)
         mean = spatial.mean(dim=(2, 3))
         maximum = spatial.amax(dim=(2, 3))
         policy = torch.cat(
             (self.policy(spatial).flatten(1), self.pass_logit(mean)), dim=1
         )
-        value = self.value(torch.cat((mean, maximum), dim=1))
-        return policy, value
+        pooled = torch.cat((mean, maximum), dim=1)
+        value = self.value(pooled)
+        if not auxiliary:
+            return policy, value
+        opponent = None
+        if self.opponent_policy is not None:
+            opponent = torch.cat(
+                (
+                    self.opponent_policy(spatial).flatten(1),
+                    self.opponent_pass_logit(mean),
+                ),
+                dim=1,
+            )
+        moves_left = (
+            self.moves_left(pooled).squeeze(1)
+            if self.moves_left is not None
+            else None
+        )
+        return policy, value, opponent, moves_left
 
 
 def masked_log_softmax(logits: Tensor, legal_mask: Tensor) -> Tensor:
@@ -94,3 +133,21 @@ def training_loss(
         entropy = -(log_probs.exp() * safe_logs).sum() / legal_rows
         accuracy = (value_logits.argmax(dim=1) == outcome).float().mean()
     return Losses(policy, value, entropy, accuracy)
+
+
+def opponent_policy_loss(
+    logits: Tensor, legal_mask: Tensor, target: Tensor
+) -> Tensor:
+    """Score replies over the next position's legal actions and valid rows."""
+    mask = legal_mask.bool()
+    safe_logs = masked_log_softmax(logits, mask).masked_fill(~mask, 0)
+    legal_rows = mask.any(dim=1).sum().clamp_min(1)
+    return -(target * safe_logs).sum() / legal_rows
+
+
+def moves_left_loss(logits: Tensor, target: Tensor) -> Tensor:
+    """Regress normalized plies with a sigmoid, ignoring missing targets."""
+    missing = target < 0
+    prediction = logits.float().masked_fill(missing, 0).sigmoid()
+    error = (prediction - target).masked_fill(missing, 0)
+    return error.square().sum() / (~missing).sum().clamp_min(1)

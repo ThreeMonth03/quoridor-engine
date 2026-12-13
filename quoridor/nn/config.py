@@ -16,13 +16,38 @@ def _positive_ints(**fields: int) -> None:
 
 @dataclass(frozen=True)
 class ModelConfig:
-    """Size the residual trunk."""
+    """Configure the residual trunk and optional training heads."""
 
     blocks: int = 2
     channels: int = 32
+    aux_opponent_policy: bool = False
+    aux_moves_left: bool = False
+    aux_opponent_policy_weight: float = 0.15
+    aux_moves_left_weight: float = 0.05
 
     def __post_init__(self) -> None:
-        _positive_ints(**asdict(self))
+        _positive_ints(blocks=self.blocks, channels=self.channels)
+        for name in ("aux_opponent_policy", "aux_moves_left"):
+            if type(getattr(self, name)) is not bool:
+                raise ValueError(f"{name} must be a boolean")
+            weight = getattr(self, f"{name}_weight")
+            if (
+                type(weight) not in (int, float)
+                or not math.isfinite(weight)
+                or weight < 0
+            ):
+                raise ValueError(
+                    f"{name}_weight must be finite and nonnegative"
+                )
+
+    def network_options(self) -> dict[str, int | bool]:
+        """Return the settings that determine the network architecture."""
+        return {
+            "blocks": self.blocks,
+            "channels": self.channels,
+            "aux_opponent_policy": self.aux_opponent_policy,
+            "aux_moves_left": self.aux_moves_left,
+        }
 
 
 @dataclass(frozen=True)

@@ -11,6 +11,7 @@ import numpy as np
 from quoridor import _core
 
 FIELDS = ("features", "legal_mask", "policy", "value_category", "players")
+OPPONENT_FIELDS = ("opponent_policy", "opponent_legal_mask")
 
 
 def _board_size(sample: dict) -> int:
@@ -26,9 +27,25 @@ def mirror_rows(batch: dict[str, np.ndarray], rows: np.ndarray) -> None:
     for name in ("legal_mask", "policy"):
         batch[name][rows] = _core.mirror_policy(batch[name][rows], size)
     four_player = rows & (batch["players"] == 4)
+    if "opponent_policy" in batch:
+        two_player = rows & ~four_player
+        for name in OPPONENT_FIELDS:
+            batch[name][two_player] = _core.mirror_policy(
+                batch[name][two_player], size
+            )
+            # Reflection swaps relative seats 1 and 3 on four-player boards.
+            batch[name][four_player] = 0
     categories = batch["value_category"]
     targets = np.eye(5, dtype=np.uint8)[categories[four_player]]
     categories[four_player] = _core.mirror_value(targets, 4).argmax(axis=1)
+
+
+def _empty_auxiliary_targets(policy: np.ndarray) -> dict[str, np.ndarray]:
+    return {
+        "opponent_policy": np.zeros(policy.shape, dtype=np.float32),
+        "opponent_legal_mask": np.zeros(policy.shape, dtype=np.uint8),
+        "moves_left": np.full(len(policy), -1, dtype=np.float32),
+    }
 
 
 @dataclass(frozen=True)
@@ -104,6 +121,13 @@ class ReplayBuffer:
             name: np.stack([sample[name] for sample in samples])
             for name in FIELDS
         }
+        arrays.update(_empty_auxiliary_targets(arrays["policy"]))
+        for row, sample in enumerate(samples):
+            if sample.get("opponent_policy") is not None:
+                for field in OPPONENT_FIELDS:
+                    arrays[field][row] = sample[field]
+            if "moves_left" in sample:
+                arrays["moves_left"][row] = sample["moves_left"]
         stop = self.cursor + len(samples)
         name = f"{self.cursor:012d}-{stop:012d}-s{size}.npz"
         path = self.directory / name
@@ -117,9 +141,16 @@ class ReplayBuffer:
     def _load(self, shard: Shard) -> dict[str, np.ndarray]:
         if shard.path not in self.cache:
             with np.load(shard.path, allow_pickle=False) as arrays:
-                self.cache[shard.path] = {
-                    name: arrays[name] for name in FIELDS
-                }
+                data = {name: arrays[name] for name in FIELDS}
+                auxiliary = (
+                    {
+                        name: arrays[name]
+                        for name in (*OPPONENT_FIELDS, "moves_left")
+                    }
+                    if "moves_left" in arrays
+                    else _empty_auxiliary_targets(data["policy"])
+                )
+                self.cache[shard.path] = data | auxiliary
         return self.cache[shard.path]
 
     def _index_window(self) -> list[SizeWindow]:

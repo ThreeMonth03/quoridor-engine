@@ -42,10 +42,13 @@ python -m quoridor.nn.train --config quoridor/nn/configs/tiny.toml \
 ```
 
 `--generations` sets the total generation count. When resuming, the trainer
-checks the remaining run settings against the checkpoint.
+checks the remaining run settings against the checkpoint. Checkpoints
+record which auxiliary heads are enabled and their loss weights. Older
+checkpoints without these settings load with both heads disabled.
 
 Use `--init` to start in a new directory with the model weights from a
-checkpoint. Match the source model's `blocks` and `channels`. The destination
+checkpoint. Match the source model's `blocks`, `channels` and auxiliary
+head switches. The destination
 can use different board sizes, training settings and seed. It starts at
 generation zero with an empty replay buffer and fresh optimizer, AMP scaler
 and RNG state. Choose either `--init` or `--resume`.
@@ -101,6 +104,27 @@ policy cross-entropy, outcome cross-entropy and AdamW weight decay. CUDA
 uses channels-last convolutions, FP16 autocast and gradient scaling. The
 trainer computes the loss and the evaluator returns probabilities in FP32.
 
+Enable auxiliary heads individually in the `[model]` table. Both default
+to disabled.
+
+```toml
+[model]
+aux_opponent_policy = true
+aux_opponent_policy_weight = 0.15
+aux_moves_left = true
+aux_moves_left_weight = 0.05
+```
+
+The opponent head predicts the immediate next full-search policy in the
+current mover's canonical frame. Its cross-entropy uses the transformed
+reply legal mask and averages over rows with a reply target. Replay mirrors
+the reply and its legal mask on two-player boards. On mirrored four-player
+rows it masks the reply loss because reflection exchanges the next and
+previous seats. The moves-left head predicts normalized remaining plies
+with a sigmoid and mean squared error. For an unlimited game the
+normalization by `16 * size` can produce a target above 1. The heads share
+the trunk and search evaluates the policy and value heads.
+
 `training.replay_samples` sets a single sliding window in positions across
 all sizes. For each batch the sampler chooses a size with probability equal
 to its fraction of positions in the active window. It draws uniformly with
@@ -110,8 +134,10 @@ probability one half using the canonical left-right transformation.
 position, counting repeated draws. The trainer carries any fraction of a
 batch across generations.
 
-Each replay shard contains consecutive samples of one board size with the
-same arrays as before. The filenames are `<start>-<stop>-s<size>.npz`, where
+Each replay shard contains consecutive samples of one board size. An
+all-zero reply mask marks an absent reply target. Shards written before
+the auxiliary targets were added load with both targets masked. The
+filenames are `<start>-<stop>-s<size>.npz`, where
 `start` and `stop` are zero-padded offsets for the half-open range in the
 global replay stream. A change of size starts a new shard. Existing
 `<start>-<stop>.npz` shards remain readable when resuming older runs.
@@ -150,11 +176,43 @@ network 167-33 in 200 games with paired openings at 200 ms per move for
 both (+282 +/- 65 Elo). With so few visits, visit counts are a poor policy
 target, while the completed-Q target still improves on the prior.
 
+## Compare auxiliary heads on 5x5
+
+`ab-5x5-aux-base.toml`, `ab-5x5-aux-opp.toml` and `ab-5x5-aux-mlh.toml`
+differ only in `aux_opponent_policy` and `aux_moves_left`. All three use
+seed 28, 40 generations, and the Gumbel root with 16 full and 4 fast
+visits. Train each in its own run directory, then rate each head's final
+checkpoint directly against the base checkpoint with an arena config like
+`nn-5x5.toml` that seats two NN engines (`--checkpoint runs/aux-base/ckpt-0040.pt`
+and the variant's checkpoint, both `--device cuda`), `go = { movetime = 200 }`,
+200 games, seed 270, 4 opening plies and `anchor = "base"`.
+
+```sh
+for variant in base opp mlh; do
+    python -m quoridor.nn.train --device cuda \
+        --config "quoridor/nn/configs/ab-5x5-aux-${variant}.toml" \
+        --run "runs/aux-${variant}"
+done
+```
+
+The 2026-12-13 run on the RTX 2060 (one training run per variant):
+
+| Head | Games | Score vs base (W-D-L) | Elo versus base | 9x9 setting |
+| --- | ---: | ---: | ---: | --- |
+| Opponent policy | 200 | 88-0-112 | -42 +/- 49 | Off |
+| Moves left | 200 | 76-0-124 | -85 +/- 50 | Off |
+
+Neither head helped at this scale, so both stay off: a head is enabled
+only for a positive point estimate. Both runs had lower training policy
+loss than the base, so the heads do shape the trunk; with one seed per
+variant and 40 short generations the result may not carry over to 9x9.
+
 ## Check learning and throughput
 
 Compare the first and last generations in `metrics.csv` for an initial
-learning check. `loss` is the mean sum of policy and value cross-entropy over
-training steps in that generation. The CSV also reports both components,
+learning check. `loss` is the mean total training loss over the steps in
+that generation, including any enabled weighted auxiliary losses. The CSV
+also reports policy and value cross-entropy,
 policy entropy, value accuracy, full-search positions and completed games
 per second, and the number of evaluated leaves per second. Average game
 length counts all plies in completed games. Draw rate is the fraction of
@@ -251,6 +309,13 @@ took 98% of self-play time at 35% GPU utilisation, so the next gains for
 larger boards come from cheaper inference calls (fewer host-device copies,
 CUDA graphs or a C++ inference path) and from more visits or a larger
 network once the GPU is busy.
+
+The 5x5 game with 4 walls each is solved as a second-player win
+([grantslatton/quoridor-solving](https://github.com/grantslatton/quoridor-solving),
+results table, row 5x5). With 4,000 simulations the generation-300 search
+rates the start position -0.29 for the first player, in line with the
+solution, while the raw value head alone gives the first player 0.59.
+Search corrects a value head that is still wrong at the very first move.
 
 The shipped `nn-5x5.toml` pins the alpha-beta engine to one thread so that
 several games can run in parallel without oversubscribing the CPU. Give

@@ -256,6 +256,7 @@ TEST(SelfPlayPool, FinishesGamesAcrossPartialBatchesAndLabelsDraws)
             EXPECT_EQ(result.plies, PLIES);
             EXPECT_FALSE(result.winner);
             ASSERT_EQ(result.samples.size(), PLIES);
+            auto frame = GameState::initial(config.game);
             for (std::size_t ply = 0; ply < result.samples.size(); ++ply)
             {
                 const auto & sample = result.samples[ply];
@@ -264,6 +265,7 @@ TEST(SelfPlayPool, FinishesGamesAcrossPartialBatchesAndLabelsDraws)
                 EXPECT_EQ(sample.value_category, draw);
                 EXPECT_EQ(sample.players, config.game.players);
                 EXPECT_TRUE(sample.full_search);
+                EXPECT_FLOAT_EQ(sample.moves_left, static_cast<float>(PLIES - ply) / PLIES);
                 EXPECT_NEAR(std::accumulate(sample.policy.begin(), sample.policy.end(), 0.0F), 1.0F, 1e-6F);
                 for (int index = 0; index < POLICY_LENGTH; ++index)
                 {
@@ -272,6 +274,29 @@ TEST(SelfPlayPool, FinishesGamesAcrossPartialBatchesAndLabelsDraws)
                         EXPECT_FLOAT_EQ(sample.policy[index], 0.0F);
                     }
                 }
+                if (ply + 1 == result.samples.size())
+                {
+                    EXPECT_TRUE(sample.opponent_policy.empty());
+                    EXPECT_TRUE(sample.opponent_legal_mask.empty());
+                    break;
+                }
+                auto next_frame = frame;
+                next_frame.apply(parse_action("pass", SIZE));
+                const auto & next = result.samples[ply + 1];
+                std::vector<float> reply(POLICY_LENGTH);
+                std::vector<std::uint8_t> reply_mask(POLICY_LENGTH);
+                for (int index = 0; index < POLICY_LENGTH; ++index)
+                {
+                    if (next.legal_mask[index] != 0)
+                    {
+                        const int mapped = nn::action_to_index(frame, nn::index_to_action(next_frame, index));
+                        reply[mapped] = next.policy[index];
+                        reply_mask[mapped] = next.legal_mask[index];
+                    }
+                }
+                EXPECT_EQ(sample.opponent_policy, reply);
+                EXPECT_EQ(sample.opponent_legal_mask, reply_mask);
+                frame = next_frame;
             }
         }
     }

@@ -210,12 +210,23 @@ examples.
 | --- | --- |
 | `features` | Owned `float32` array of shape `(16, n, n)`. |
 | `legal_mask` | Owned `uint8` array of shape `(3*n*n+1,)` with entries 0 or 1. |
-| `policy` | Owned `float32` array of shape `(3*n*n+1,)` containing normalized visits at temperature 1. |
+| `policy` | Owned `float32` array of shape `(3*n*n+1,)` containing normalized visits at temperature 1 for PUCT or the completed-Q improved policy for Gumbel. |
+| `opponent_policy` | Reply search policy as a `float32` array with the same shape, or `None` if the immediately following ply has no sample. |
+| `opponent_legal_mask` | Reply legal mask as a `uint8` array with the same shape, or `None` when the reply policy is absent. |
+| `moves_left` | Final game ply minus the sample's ply, divided by the game ply limit. For an unlimited game the divisor is `16 * n`. |
 | `value_category` | Integer category for the final result relative to the sample's mover. A ply-limit draw is category 4. |
 | `players` | Seat count, either 2 or 4. |
 | `full_search` | Boolean, currently always true. |
 | `game_id` | Zero-based ID of the game within the pool. |
 | `ply` | Zero-based ply of the sampled position before its move. |
+
+Index the reply policy and reply mask in the current mover's frame even
+though their actions are legal at the next position. Convert each legal
+reply index to an absolute action in the next mover's frame, then encode it
+using the current mover's frame. This rotates the next mover's canonical
+coordinates by 180 degrees for two players and 90 degrees clockwise for
+four players. The quarter turn exchanges horizontal and vertical walls.
+Pass keeps its index. The game-ending move has no following sample.
 
 For single-game search, pass any combination of the positive keyword
 limits `simulations`, `time_ms`, and `depth`. Omitted limits default to

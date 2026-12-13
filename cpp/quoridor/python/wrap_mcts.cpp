@@ -117,6 +117,17 @@ py::list samples_to_python(const std::vector<mcts::SelfPlaySample> & samples, in
         result["features"] = std::move(features);
         result["legal_mask"] = std::move(legal_mask);
         result["policy"] = std::move(policy);
+        if (sample.opponent_policy.empty())
+        {
+            result["opponent_policy"] = py::none();
+            result["opponent_legal_mask"] = py::none();
+        }
+        else
+        {
+            result["opponent_policy"] = py::array_t<float>(nn::policy_size(size), sample.opponent_policy.data());
+            result["opponent_legal_mask"] = py::array_t<std::uint8_t>(nn::policy_size(size), sample.opponent_legal_mask.data());
+        }
+        result["moves_left"] = sample.moves_left;
         result["value_category"] = sample.value_category;
         result["players"] = sample.players;
         result["full_search"] = sample.full_search;

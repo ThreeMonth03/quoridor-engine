@@ -79,6 +79,8 @@ void Game::record()
         .features = std::vector<float>(static_cast<std::size_t>(nn::FEATURE_PLANES) * size * size),
         .legal_mask = std::vector<std::uint8_t>(policy_length),
         .policy = std::vector<float>(policy_length),
+        .opponent_policy = {},
+        .opponent_legal_mask = {},
         .players = state.config().players,
         .game_id = m_game_id,
         .ply = state.ply(),
@@ -86,6 +88,22 @@ void Game::record()
     nn::encode_features(state, sample.features);
     m_tree.write_mask(0, sample.legal_mask);
     m_tree.write_policy(sample.policy);
+    if (!m_history.empty() && m_history.back().sample.ply + 1 == sample.ply)
+    {
+        auto & previous = m_history.back();
+        previous.sample.opponent_policy.resize(policy_length);
+        previous.sample.opponent_legal_mask.resize(policy_length);
+        for (int index = 0; index < policy_length; ++index)
+        {
+            if (sample.legal_mask[index] != 0)
+            {
+                const auto action = nn::index_to_action(state, index);
+                const int mapped = nn::action_to_index(previous.state, action);
+                previous.sample.opponent_policy[mapped] = sample.policy[index];
+                previous.sample.opponent_legal_mask[mapped] = sample.legal_mask[index];
+            }
+        }
+    }
     m_history.push_back({.state = state, .sample = std::move(sample)});
 }
 
@@ -110,9 +128,11 @@ bool Game::finish_turn(const SelfPlayConfig & config, std::vector<SelfPlayResult
         };
         result.samples.reserve(m_history.size());
         auto & finished = ready.emplace_back(std::move(result));
+        const int normalizer = config.game.max_plies > 0 ? config.game.max_plies : 16 * config.game.size;
         for (auto & position : m_history)
         {
             position.sample.value_category = nn::value_index(position.state, winner);
+            position.sample.moves_left = static_cast<float>(finished.plies - position.sample.ply) / static_cast<float>(normalizer);
             finished.samples.push_back(std::move(position.sample));
         }
         return true;

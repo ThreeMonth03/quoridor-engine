@@ -12,7 +12,7 @@ import torch
 from torch import Tensor
 
 from quoridor import _core
-from quoridor.nn.config import SelfPlayConfig
+from quoridor.nn.config import ModelConfig, SelfPlayConfig
 from quoridor.nn.model import Network
 
 type Evaluation = tuple[np.ndarray, np.ndarray]
@@ -49,7 +49,7 @@ class Evaluator:
         """Restore the trained weights and the configured CPU thread count."""
         settings = checkpoint["config"]
         torch.set_num_threads(settings["cpu_threads"])
-        model = Network(**settings["model"])
+        model = Network(**ModelConfig(**settings["model"]).network_options())
         model.load_state_dict(checkpoint["model"])
         layout = (
             torch.channels_last
