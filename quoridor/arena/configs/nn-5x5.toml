@@ -18,9 +18,10 @@ command = [
 ]
 options = { player = "search" }
 go = { movetime = 200 }
+timeout = 30
 
 [[engines]]
 name = "search"
 command = ["build/release/bin/quoridor_engine"]
-options = { player = "search" }
+options = { player = "search", threads = 1 }
 go = { movetime = 200 }
