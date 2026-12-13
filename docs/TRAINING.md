@@ -56,7 +56,7 @@ generation zero with an empty replay buffer and fresh optimizer, AMP scaler
 and RNG state. Choose either `--init` or `--resume`.
 
 ```sh
-python -m quoridor.nn.train --config runs/9x9.toml \
+python -m quoridor.nn.train --config quoridor/nn/configs/9x9.toml \
     --run runs/9x9 --init runs/5x5/ckpt-0300.pt
 ```
 
@@ -376,3 +376,52 @@ several games can run in parallel without oversubscribing the CPU. Give
 the network engine `"--device", "cuda"` for GPU inference and allow its
 startup in `timeout` (30 s), since loading PyTorch and CUDA takes several
 seconds.
+
+## 9x9 results
+
+`quoridor/nn/configs/9x9.toml` trains the 6x64 network on 5x5, 7x7 and 9x9
+boards, weighted 0.1, 0.2 and 0.7, with the Gumbel root, 64 or 16
+simulations per move and compiled FP16 inference. Start it from the 5x5
+generation-300 network with `--init`, as shown in "Run and resume"; resume
+it with `--resume` on the same device.
+
+On the RTX 2060, 2,000 generations took 6.95 hours. Each generation played
+1,024 games; self-play produced a median of 1,470 training positions/s and
+165,000 evaluated leaves/s with a mean of 626 leaves per evaluator call.
+
+| Generation | Loss | Value accuracy | Mean 9x9 game length | Draw rate |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 2.89 | 0.66 | 68.9 | 0.042 |
+| 50 | 1.49 | 0.75 | 80.5 | 0.006 |
+| 100 | 1.36 | 0.75 | 71.4 | 0.000 |
+| 250 | 1.17 | 0.77 | 72.2 | 0.011 |
+| 500 | 1.18 | 0.80 | 63.5 | 0.002 |
+| 1000 | 1.15 | 0.80 | 59.0 | 0.005 |
+| 1500 | 1.13 | 0.81 | 57.2 | 0.000 |
+| 2000 | 1.13 | 0.80 | 63.0 | 0.001 |
+
+To rate a checkpoint, copy `quoridor/arena/configs/nn-9x9.toml` and replace
+`CHECKPOINT.pt` with its path. Both engines get 1000 ms per move; the
+network uses CUDA and the alpha-beta engine one thread. Four games at a time
+fit on a 24-thread machine without either side running short of CPU.
+
+```sh
+python -m quoridor.arena --config /path/to/nn-9x9.toml --jobs 4 \
+    --out runs/arena/9x9-2000 --json
+```
+
+Ratings against the tuned alpha-beta engine on 9x9 with 10 walls each:
+
+| Generation | Games | Score (W-D-L) | Elo of the network |
+| ---: | ---: | ---: | ---: |
+| 250 | 40 | 27-2-11 | +147 +/- 117 |
+| 500 | 40 | 28-1-11 | +158 +/- 119 |
+| 1000 | 40 | 35-0-5 | +338 +/- 163 |
+| 1500 | 40 | 39-0-1 | +636 +/- 345 |
+| 2000 | 200 | 190-1-9 | +521 +/- 113 |
+
+Draws are games that reached the 200-ply limit. The network already beat
+alpha-beta after 250 generations and kept improving until about generation
+1500; generations 1500 and 2000 are within each other's error bars. The
+200-game result for generation 2000 had no crashes, timeouts or illegal
+moves.

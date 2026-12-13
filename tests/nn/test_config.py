@@ -143,3 +143,17 @@ def test_rejects_invalid_inference_toml(tmp_path, fields, error):
     path.write_text(f"[inference]\n{fields}\n", encoding="ascii")
     with pytest.raises(ValueError, match=error):
         config.load_config(path)
+
+
+def test_shipped_9x9_curriculum_keeps_its_published_settings():
+    path = Path(config.__file__).parent / "configs" / "9x9.toml"
+    settings = config.load_config(path)
+    assert (settings.model.blocks, settings.model.channels) == (6, 64)
+    play = settings.self_play
+    assert play.board_sizes == (5, 7, 9)
+    assert play.size_weights == (0.1, 0.2, 0.7)
+    assert play.max_plies == (96, 128, 200)
+    assert (play.root, play.gumbel_actions) == ("gumbel", 16)
+    assert (play.full_visits, play.fast_visits) == (64, 16)
+    assert settings.inference.compile
+    assert settings.inference.batch_buckets[-1] == play.batch_size

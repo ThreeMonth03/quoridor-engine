@@ -1,0 +1,34 @@
+# Start from a 5x5 network with --init; see "9x9 results" in docs/TRAINING.md.
+seed = 53
+generations = 2000
+device = "cuda"
+cpu_threads = 4
+
+[model]
+blocks = 6
+channels = 64
+
+[self_play]
+sizes = [5, 7, 9]
+size_weights = [0.1, 0.2, 0.7]
+max_plies = [96, 128, 200]
+players = 2
+games = 1024
+pools = 2
+batch_size = 2048
+root = "gumbel"
+gumbel_actions = 16
+full_visits = 64
+fast_visits = 16
+full_probability = 0.25
+
+[training]
+batch_size = 2048
+replay_samples = 300_000
+shard_size = 4096
+train_to_sample = 4.0
+learning_rate = 0.001
+weight_decay = 0.0001
+
+[inference]
+compile = true
