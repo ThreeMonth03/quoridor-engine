@@ -12,6 +12,13 @@ object and returns to the turn before the latest human action.
 Each successful API response contains id, QTP state, legal actions,
 record, seats, thinking, latest search info and its seat (or null),
 can_undo, and error (or null). Failed requests return an error message.
+
+The analysis list holds completed positions in ply order (ply 0 is the
+initial position). Entries contain ply, seat, depth, score_type, score,
+action (bestmove), pv, and win_probability (an array in seat order, or
+null if unscored). The terminal position has null search fields, an empty
+pv, and known win probabilities. analysis_pending signals unfinished
+positions, and analysis_error is null unless the analyzer failed.
 """
 
 import json
@@ -24,6 +31,10 @@ from threading import Lock
 
 from quoridor.qtp import QtpError
 from quoridor.ui.game import Config, Game, GameError
+from quoridor.ui.probability import (
+    DEFAULT_ANALYSIS_THREADS,
+    DEFAULT_ANALYSIS_TIME_MS,
+)
 
 _STATIC_DIR = Path(__file__).with_name("static")
 _STATIC_FILES = {
@@ -46,21 +57,29 @@ class GameServer(ThreadingHTTPServer):
         command: Sequence[str],
         *,
         bind_and_activate: bool = True,
+        analysis_time_ms: int = DEFAULT_ANALYSIS_TIME_MS,
+        analysis_threads: int = DEFAULT_ANALYSIS_THREADS,
     ):
         self._command = tuple(command)
+        self._analysis_time_ms = analysis_time_ms
+        self._analysis_threads = analysis_threads
         self._game: Game | None = None
         self._lock = Lock()
         super().__init__(address, Handler, bind_and_activate)
 
     def new_game(self, config: Config) -> dict:
         """Replace the active game after its subprocesses are ready."""
-        game = Game(self._command, config)
+        game = Game(
+            self._command,
+            config,
+            analysis_time_ms=self._analysis_time_ms,
+            analysis_threads=self._analysis_threads,
+        )
         with self._lock:
-            previous = self._game
+            if self._game is not None:
+                self._game.close()
             self._game = game
             game.start()
-        if previous is not None:
-            previous.close()
         return game.snapshot()
 
     def game(self, game_id: str) -> Game | None:

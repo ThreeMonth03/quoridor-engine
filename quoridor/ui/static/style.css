@@ -136,7 +136,7 @@ kbd {
 
 .board-heading h2 { font-size: 1.2rem; margin-bottom: 0.15rem; }
 
-.paths-toggle {
+.best-move-toggle {
     display: flex;
     align-items: center;
     gap: 0.4rem;
@@ -149,7 +149,7 @@ kbd {
     cursor: pointer;
 }
 
-.paths-toggle input { accent-color: var(--accent); margin: 0; }
+.best-move-toggle input { accent-color: var(--accent); margin: 0; }
 
 .board-stage {
     position: relative;
@@ -195,14 +195,15 @@ kbd {
 
 .placed-wall.last-wall { fill: #fff3cb; stroke: #ffe1a0; }
 
-.path {
-    fill: none;
-    stroke: var(--seat);
-    stroke-width: 5;
-    stroke-dasharray: 2 11;
-    stroke-linecap: round;
-    opacity: 0.9;
-}
+.move-hints { pointer-events: none; }
+
+.move-hint { fill: var(--seat); fill-opacity: 0.24; stroke: var(--seat); stroke-width: 3; }
+
+.move-hint.reply { opacity: 0.6; stroke-width: 2; stroke-dasharray: 5 4; }
+
+.pass-reply { fill: var(--seat); font-size: 13px; text-anchor: middle; opacity: 0.75; }
+
+#pass.suggested { border-color: var(--accent); color: var(--accent); }
 
 .destination { cursor: pointer; }
 
@@ -327,6 +328,44 @@ kbd {
 .wall-count { text-align: right; }
 
 .wall-count strong { color: #f4f4ed; }
+
+#probability-chart { display: block; width: 100%; padding-inline: 0.4rem; }
+
+#probability-chart text {
+    fill: var(--muted);
+    font-size: 10px;
+    dominant-baseline: central;
+}
+
+.probability-grid { stroke: var(--border); }
+
+.probability-reference { stroke: var(--muted); stroke-dasharray: 4 4; opacity: 0.65; }
+
+.probability-line { fill: none; stroke: var(--seat); stroke-width: 1.6; }
+
+.probability-point { fill: var(--seat); }
+
+.probability-target { fill: transparent; }
+
+.probability-target:hover, .probability-target:focus { fill: #ffffff12; }
+
+#probability-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.8rem;
+    padding: 0.1rem 1.1rem;
+    list-style: none;
+    font-size: 0.75rem;
+}
+
+#probability-legend li { color: var(--seat); }
+
+#probability-detail {
+    min-height: 1.75rem;
+    padding: 0.2rem 1.1rem 0.65rem;
+    color: var(--muted);
+    font-size: 0.78rem;
+}
 
 .analysis-panel dl {
     padding: 0 1.1rem 1rem;

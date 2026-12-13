@@ -1,12 +1,18 @@
 """Coordinate the referee and the engine seats for one game."""
 
 from collections.abc import Sequence
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from dataclasses import asdict, dataclass
 from threading import Condition, Thread
 from uuid import uuid4
 
 from quoridor.qtp import Engine, Info, QtpError, State
+from quoridor.ui.probability import (
+    ANALYSIS_HASH_MB,
+    DEFAULT_ANALYSIS_THREADS,
+    DEFAULT_ANALYSIS_TIME_MS,
+    seat_probabilities,
+)
 
 
 class GameError(ValueError):
@@ -69,10 +75,31 @@ class Config:
         return cls(size, players, walls, tuple(map(Seat.from_json, seats)))
 
 
-class Game:
-    """Own a QTP referee and a background worker for engine turns."""
+@dataclass(frozen=True)
+class Analysis:
+    """Record a search or a known result at one position in the game."""
 
-    def __init__(self, command: Sequence[str], config: Config):
+    ply: int
+    seat: int | None = None
+    depth: int | None = None
+    score_type: str | None = None
+    score: int | None = None
+    action: str | None = None
+    pv: tuple[str, ...] = ()
+    win_probability: list[float] | None = None
+
+
+class Game:
+    """Own the QTP processes and serialize searches in one worker."""
+
+    def __init__(
+        self,
+        command: Sequence[str],
+        config: Config,
+        *,
+        analysis_time_ms: int = DEFAULT_ANALYSIS_TIME_MS,
+        analysis_threads: int = DEFAULT_ANALYSIS_THREADS,
+    ):
         self.id = uuid4().hex
         self._changed = Condition()
         self._closed = False
@@ -83,6 +110,12 @@ class Game:
         self._info: Info | None = None
         self._info_seat: int | None = None
         self._error: str | None = None
+        self._analysis: list[Analysis] = []
+        self._analysis_engine: Engine | None = None
+        self._analysis_error: str | None = None
+        self._analysis_epoch = 0
+        self._analysis_searching = False
+        self._analysis_time_ms = analysis_time_ms
         self._seats = config.seats
         self._engines: dict[int, Engine] = {}
         self._worker = Thread(target=self._run, name="quoridor-game")
@@ -94,6 +127,23 @@ class Game:
                     self._engines[index] = self._open(
                         processes, command, config, seat.player
                     )
+            if analysis_time_ms:
+                analyzer = self._open(processes, command, config, "search")
+                options = analyzer.qtp().options
+                for name, value in (
+                    ("threads", analysis_threads),
+                    ("hash", ANALYSIS_HASH_MB),
+                ):
+                    if name in options:
+                        option = options[name]
+                        analyzer.set_option(
+                            name,
+                            max(
+                                option.minimum or 1,
+                                min(value, option.maximum or value),
+                            ),
+                        )
+                self._analysis_engine = analyzer
             self._processes = processes.pop_all()
 
     @staticmethod
@@ -134,6 +184,21 @@ class Game:
         seat = self._state["to_move"]
         return seat if self._error is None and seat in self._engines else None
 
+    def _analysis_pending(self) -> bool:
+        return (
+            self._analysis_engine is not None
+            and self._analysis_error is None
+            and self._error is None
+            and len(self._analysis) <= self._state["ply"]
+        )
+
+    def _interrupt_analysis(self) -> None:
+        # Only stop after an info callback confirms that go has started.
+        if self._analysis_searching:
+            assert self._analysis_engine is not None
+            with suppress(QtpError):
+                self._analysis_engine.stop()
+
     def _snapshot(self) -> dict:
         return {
             "id": self.id,
@@ -144,6 +209,9 @@ class Game:
             "thinking": self._engine_turn() is not None,
             "info": asdict(self._info) if self._info is not None else None,
             "info_seat": self._info_seat,
+            "analysis": [asdict(entry) for entry in self._analysis],
+            "analysis_pending": self._analysis_pending(),
+            "analysis_error": self._analysis_error,
             "can_undo": bool(self._human_plies) and self._error is None,
             "error": self._error,
         }
@@ -181,6 +249,8 @@ class Game:
                 self._error = str(error)
                 raise
             self._human_plies.append(ply)
+            if self._engine_turn() is not None:
+                self._interrupt_analysis()
             self._changed.notify()
             return self._snapshot()
 
@@ -198,6 +268,9 @@ class Game:
                 self._error = str(error)
                 raise
             self._human_plies.pop()
+            del self._analysis[self._state["ply"] + 1 :]
+            self._analysis_epoch += 1
+            self._interrupt_analysis()
             self._info = None
             self._info_seat = None
             self._changed.notify()
@@ -207,16 +280,100 @@ class Game:
         while True:
             with self._changed:
                 self._changed.wait_for(
-                    lambda: self._closed or self._engine_turn() is not None
+                    lambda: (
+                        self._closed
+                        or self._engine_turn() is not None
+                        or self._analysis_pending()
+                    )
                 )
                 if self._closed:
                     return
                 seat = self._engine_turn()
                 revision = self._revision
                 record = self._state["record"] or []
-                self._info = None
-                self._info_seat = None
-            self._search(seat, revision, record)
+                if seat is None:
+                    ply = len(self._analysis)
+                    if (
+                        ply == self._state["ply"]
+                        and self._state["to_move"] is None
+                    ):
+                        self._analysis.append(
+                            Analysis(
+                                ply,
+                                win_probability=[
+                                    float(index == self._state["winner"])
+                                    for index in range(len(self._seats))
+                                ],
+                            )
+                        )
+                        continue
+                    epoch = self._analysis_epoch
+                else:
+                    self._info = None
+                    self._info_seat = None
+            if seat is None:
+                self._analyse(ply, epoch, record[:ply])
+            else:
+                self._search(seat, revision, record)
+
+    def _analyse(self, ply: int, epoch: int, record: list[str]) -> None:
+        engine = self._analysis_engine
+        assert engine is not None
+        players = len(self._seats)
+        seat = ply % players
+        latest: Info | None = None
+
+        def publish(info: Info) -> None:
+            nonlocal latest
+            with self._changed:
+                latest = info
+                self._analysis_searching = True
+                if not self._closed and self._analysis_obsolete(epoch):
+                    self._interrupt_analysis()
+
+        try:
+            engine.position(record)
+            with self._changed:
+                if self._closed or self._analysis_obsolete(epoch):
+                    return
+            movetime = self._analysis_time_ms
+            action = engine.go(
+                movetime=movetime,
+                timeout=5 + movetime / 1000,
+                on_info=publish,
+            )
+            with self._changed:
+                if not self._closed and not self._analysis_obsolete(epoch):
+                    pv = latest.pv if latest is not None else ()
+                    self._analysis.append(
+                        Analysis(
+                            ply=ply,
+                            seat=seat,
+                            depth=latest.depth if latest else None,
+                            score_type=latest.score_type if latest else None,
+                            score=latest.score if latest else None,
+                            action=action,
+                            pv=pv if pv[:1] == (action,) else (action,),
+                            win_probability=(
+                                seat_probabilities(players, seat, latest)
+                                if latest
+                                else None
+                            ),
+                        )
+                    )
+        except QtpError as error:
+            with self._changed:
+                self._analysis_error = str(error)
+        finally:
+            with self._changed:
+                self._analysis_searching = False
+
+    def _analysis_obsolete(self, epoch: int) -> bool:
+        return (
+            epoch != self._analysis_epoch
+            or self._engine_turn() is not None
+            or self._error is not None
+        )
 
     def _search(self, seat: int, revision: int, record: list[str]) -> None:
         engine = self._engines[seat]

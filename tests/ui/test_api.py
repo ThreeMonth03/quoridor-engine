@@ -6,17 +6,23 @@ import os
 import socket
 import sys
 from collections.abc import Callable
-from contextlib import closing
+from contextlib import closing, contextmanager
+from dataclasses import replace
 from http.client import HTTPConnection
+from pathlib import Path
 from threading import Event, Thread
 from time import monotonic, sleep
 
 import pytest
 
 from quoridor.qtp import Engine
+from quoridor.ui.probability import DEFAULT_ANALYSIS_TIME_MS
 from quoridor.ui.server import GameServer
 
 _COMMAND = (sys.executable, "-m", "quoridor.reference.engine")
+_NATIVE = Path(__file__).resolve().parents[2] / (
+    "build/release/bin/quoridor_engine"
+)
 _HUMAN = {"kind": "human"}
 _GREEDY = {"kind": "engine", "player": "greedy", "movetime_ms": 20}
 
@@ -121,16 +127,26 @@ class Client:
             sleep(0.01)
         pytest.fail("The engine did not yield a human turn or end the game.")
 
+    def wait_for_analysis(self, game_id: str) -> dict:
+        deadline = monotonic() + 10
+        while monotonic() < deadline:
+            snapshot = self.game(game_id)
+            assert snapshot["analysis_error"] is None
+            if not snapshot["analysis_pending"]:
+                return snapshot
+            sleep(0.01)
+        pytest.fail("Background analysis did not catch up.")
 
-@pytest.fixture
-def client():
+
+@contextmanager
+def running_client(command=_COMMAND, **options):
     try:
-        server = GameServer(("127.0.0.1", 0), _COMMAND)
+        server = GameServer(("127.0.0.1", 0), command, **options)
     except PermissionError as error:
         if error.errno not in (errno.EACCES, errno.EPERM):
             raise
         with _PipeServer(
-            ("localhost", 0), _COMMAND, bind_and_activate=False
+            ("localhost", 0), command, bind_and_activate=False, **options
         ) as server:
             yield Client(lambda: _PipeConnection(server))
         return
@@ -151,6 +167,18 @@ def client():
             thread.join()
 
 
+@pytest.fixture
+def client():
+    with running_client(analysis_time_ms=0) as connection:
+        yield connection
+
+
+@pytest.fixture
+def analysis_client():
+    with running_client() as connection:
+        yield connection
+
+
 @pytest.mark.parametrize(
     ("path", "mime", "marker"),
     [
@@ -169,6 +197,8 @@ def test_human_wins_against_engine_and_can_undo(client):
     initial = client.new(3, 1, [_HUMAN, _GREEDY])
     game_id = initial["id"]
     assert initial["state"]["pawns"] == ["b1", "b3"]
+    assert initial["analysis"] == []
+    assert initial["analysis_pending"] is False
     assert client.move(game_id, "b3", 400)["error"]
     assert client.move(game_id, "a1\nquit", 400)["error"]
     assert client.game(game_id) == initial
@@ -284,3 +314,147 @@ def test_invalid_configuration_preserves_game_and_replacement_changes_id(
     assert second["state"]["pawns"] == ["c1", "a2", "b4", "d3"]
     assert second["id"] != first["id"]
     assert client.request(f"/api/games/{first['id']}")[0] == 404
+
+
+def test_analysis_yields_to_engine_and_catches_up(
+    analysis_client, monkeypatch
+):
+    analysing = Event()
+    release_analysis = Event()
+    playing = Event()
+    release_play = Event()
+    stopped = Event()
+    calls = []
+    original_go = Engine.go
+    original_stop = Engine.stop
+
+    def go(engine, *, on_info, **limits):
+        ply = engine.state()["ply"]
+        is_analysis = limits["movetime"] == DEFAULT_ANALYSIS_TIME_MS
+        calls.append((is_analysis, ply))
+
+        def publish(info):
+            if is_analysis:
+                on_info(replace(info, score_type="cp", score=75))
+                if not analysing.is_set():
+                    analysing.set()
+                    assert release_analysis.wait(5)
+            else:
+                on_info(info)
+                playing.set()
+                assert release_play.wait(5)
+
+        return original_go(engine, on_info=publish, **limits)
+
+    def stop(engine):
+        stopped.set()
+        original_stop(engine)
+
+    monkeypatch.setattr(Engine, "go", go)
+    monkeypatch.setattr(Engine, "stop", stop)
+    game_id = analysis_client.new(3, 0, [_HUMAN, _GREEDY])["id"]
+    try:
+        assert analysing.wait(3)
+        assert analysis_client.move(game_id, "b2")["thinking"]
+        assert stopped.is_set()
+        assert not playing.is_set()
+        release_analysis.set()
+        assert playing.wait(3)
+        thinking = analysis_client.game(game_id)
+        assert thinking["analysis_pending"] and thinking["analysis"] == []
+    finally:
+        release_analysis.set()
+        release_play.set()
+
+    final = analysis_client.wait_for_analysis(game_id)
+    assert calls == [(True, 0), (False, 1), (True, 0), (True, 1)]
+    assert final["record"] == ["b2", "b1"]
+    initial, engine_turn, terminal = final["analysis"]
+    assert engine_turn == {
+        "ply": 1,
+        "seat": 1,
+        "depth": 1,
+        "score_type": "cp",
+        "score": 75,
+        "action": "b1",
+        "pv": ["b1"],
+        "win_probability": pytest.approx(
+            [1 - initial["win_probability"][0], initial["win_probability"][0]]
+        ),
+    }
+    assert terminal == {
+        "ply": 2,
+        "seat": None,
+        "depth": None,
+        "score_type": None,
+        "score": None,
+        "action": None,
+        "pv": [],
+        "win_probability": [0, 1],
+    }
+    assert analysis_client.undo(game_id)["analysis"] == [initial]
+
+
+def test_undo_discards_inflight_analysis_even_when_replaying_same_move(
+    analysis_client, monkeypatch
+):
+    analysing = Event()
+    release = Event()
+    original_go = Engine.go
+
+    def go(engine, *, on_info, **limits):
+        stale = engine.state()["ply"] == 1 and not analysing.is_set()
+        if stale:
+            analysing.set()
+            assert release.wait(5)
+        return original_go(
+            engine,
+            on_info=lambda info: on_info(
+                replace(info, score_type="cp", score=-100 if stale else 100)
+            ),
+            **limits,
+        )
+
+    monkeypatch.setattr(Engine, "go", go)
+    first_id = analysis_client.new(3, 0, [_HUMAN, _HUMAN])["id"]
+    first = analysis_client.wait_for_analysis(first_id)["analysis"][0]
+    try:
+        analysis_client.move(first_id, "a1")
+        assert analysing.wait(3)
+        assert analysis_client.undo(first_id)["analysis"] == [first]
+        analysis_client.move(first_id, "a1")
+    finally:
+        release.set()
+    replayed = analysis_client.wait_for_analysis(first_id)
+    assert [point["score"] for point in replayed["analysis"]] == [100, 100]
+
+    second_id = analysis_client.new(4, 0, [_HUMAN] * 4)["id"]
+    assert analysis_client.request(f"/api/games/{first_id}")[0] == 404
+    second = analysis_client.wait_for_analysis(second_id)
+    assert len(second["analysis"]) == 1
+    assert len(second["analysis"][0]["win_probability"]) == 4
+
+
+@pytest.mark.parametrize("size", range(3, 10))
+@pytest.mark.parametrize("players", [2, 4])
+def test_native_analysis_returns_legal_hint_and_probability(size, players):
+    if not _NATIVE.is_file():
+        pytest.skip("Native QTP engine unavailable. Run make build.")
+    with running_client(
+        (str(_NATIVE),), analysis_time_ms=100, analysis_threads=2
+    ) as connection:
+        seats = [_HUMAN, _GREEDY, *([_HUMAN] * (players - 2))]
+        first = connection.new(size, 5, seats)
+        snapshot = connection.wait_for_analysis(first["id"])
+        (entry,) = snapshot["analysis"]
+        assert (entry["ply"], entry["seat"]) == (0, 0)
+        assert entry["action"] in snapshot["legal"]
+        assert entry["pv"][0] == entry["action"]
+        assert entry["depth"] >= 1
+        assert len(entry["win_probability"]) == players
+        assert sum(entry["win_probability"]) == pytest.approx(1)
+        connection.move(first["id"], entry["action"])
+        final = connection.wait_for_analysis(first["id"])
+    assert len(final["record"]) == 2
+    assert [point["ply"] for point in final["analysis"]] == [0, 1, 2]
+    assert final["analysis"][1]["seat"] == 1

@@ -16,7 +16,11 @@ class Element {
     dataset = {};
     events = {};
     textContent = "";
-    classList = {toggle() {}};
+    classes = new Set();
+    classList = {toggle: (name, enabled) => {
+        if (enabled) this.classes.add(name);
+        else this.classes.delete(name);
+    }};
 
     setAttribute(name, value) {
         this.attributes[name] = String(value);
@@ -37,6 +41,17 @@ class Element {
     }
 }
 
+class SvgElement extends Element {
+    // Browsers only reflect the hidden attribute on HTML elements.
+    get hidden() { return "hidden" in this.attributes; }
+    set hidden(value) { throw new Error("Set the hidden attribute on SVG elements"); }
+
+    toggleAttribute(name, force) {
+        if (force) this.attributes[name] = "";
+        else delete this.attributes[name];
+    }
+}
+
 class DOMPoint {
     constructor(x, y) { Object.assign(this, {x, y}); }
 
@@ -47,7 +62,8 @@ class DOMPoint {
 
 function snapshot({record = [], state = {}, ...overrides} = {}) {
     return {
-        id: "game", record, legal: [], thinking: false, can_undo: !!record.length,
+        id: "game", record, legal: [], thinking: false, analysis: [],
+        analysis_pending: false, can_undo: !!record.length,
         seats: [{kind: "human"}, {kind: "engine", player: "search"}],
         ...overrides,
         state: {
@@ -58,11 +74,14 @@ function snapshot({record = [], state = {}, ...overrides} = {}) {
 }
 
 async function ui(initial = snapshot()) {
+    const svgIds = new Set(Array.from(page.matchAll(/<svg\b[^>]*\bid="([^"]+)"/g), ([, id]) => id));
     const elements = Object.fromEntries(Array.from(page.matchAll(/\bid="([^"]+)"/g),
-        ([, id]) => [id, new Element()]));
+        ([, id]) => [id, svgIds.has(id) ? new SvgElement() : new Element()]));
     elements["setup-form"].elements = {players: {value: "2", addEventListener() {}}};
     const fields = new Map([["size", "5"], ["players", "2"], ["walls", "3"]]);
     const requests = [];
+    let nextPoll;
+    let response = initial;
     const context = createContext({
         document: {
             getElementById: (id) => elements[id],
@@ -71,10 +90,16 @@ async function ui(initial = snapshot()) {
             addEventListener() {},
         },
         DOMPoint, Option: class {}, FormData: class {get(key) { return fields.get(key); }},
-        clearTimeout() {}, setTimeout() {},
-        async fetch(path, options) {
-            requests.push([path, JSON.parse(options.body)]);
-            return {ok: true, json: async () => initial};
+        clearTimeout(callback) {
+            if (nextPoll === callback) nextPoll = undefined;
+        },
+        setTimeout(callback) {
+            nextPoll = callback;
+            return callback;
+        },
+        async fetch(path, options = {}) {
+            requests.push([path, options.body === undefined ? undefined : JSON.parse(options.body)]);
+            return {ok: true, json: async () => response};
         },
     });
     runInContext(script, context);
@@ -86,10 +111,23 @@ async function ui(initial = snapshot()) {
             context.next = next;
             runInContext("game = next; render();", context);
         },
+        async poll(next) {
+            response = next;
+            assert.ok(nextPoll);
+            await nextPoll();
+        },
         drawn: (className) => board.children.filter(
             ({attributes}) => attributes.class?.split(" ").includes(className),
         ),
     };
+}
+
+function withClass(parent, name) {
+    return parent.children.filter(({attributes}) => attributes.class?.split(" ").includes(name));
+}
+
+function analysis(ply, seat, win_probability, action, reply) {
+    return {ply, seat, win_probability, action, pv: [action, reply].filter(Boolean)};
 }
 
 function extent(target, axis) {
@@ -237,4 +275,130 @@ test("analysis scores retain the engine seat after the turn changes", async () =
         assert.equal(elements["analysis-seat"].textContent, "North");
         assert.equal(elements.turn.textContent, "South to move");
     }
+});
+
+test("probability chart polls on human turns and truncates after undo or a new game", async () => {
+    const initial = snapshot({analysis_pending: true});
+    const {elements, requests, poll, render} = await ui(initial);
+    const chart = elements["probability-chart"];
+    assert.equal(chart.hidden, true);
+    const first = analysis(0, 0, [0.52, 0.48], "c2");
+    const second = analysis(1, 1, [0.84, 0.16], "b1h");
+    const next = snapshot({record: ["c2"], analysis: [first, second]});
+    await poll(next);
+    assert.deepEqual(requests.at(-1), ["/api/games/game", undefined]);
+    assert.equal(chart.hidden, false);
+    assert.equal(withClass(chart, "probability-line").length, 1);
+    assert.equal(withClass(chart, "probability-reference")[0].attributes.y1, "60");
+    const points = withClass(chart, "probability-point");
+    assert.equal(points.length, 2);
+    assert.ok(Number(points[0].attributes.cy) > Number(points[1].attributes.cy));
+
+    const target = withClass(chart, "probability-target").at(-1);
+    target.events.pointerenter();
+    assert.equal(elements["probability-detail"].textContent, "Ply 1 / c2 / South 84.0%");
+    target.events.pointerleave();
+    assert.equal(elements["probability-detail"].textContent, "");
+    target.events.focus();
+    assert.equal(target.attributes["aria-label"], elements["probability-detail"].textContent);
+    target.events.blur();
+
+    render(snapshot({analysis: [first]}));
+    assert.equal(withClass(chart, "probability-point").length, 1);
+    render(snapshot({id: "replacement", analysis_pending: true}));
+    assert.equal(withClass(chart, "probability-point").length, 0);
+    assert.equal(chart.hidden, true);
+});
+
+test("four-player chart shows each seat and leaves gaps for unscored positions", async () => {
+    const {elements} = await ui(snapshot({
+        state: {players: 4, pawns: ["c1", "a3", "c5", "e3"], walls_left: [2, 2, 2, 2]},
+        seats: Array(4).fill({kind: "human"}),
+        record: ["c2", "b3"],
+        analysis: [
+            analysis(0, 0, [0.4, 0.2, 0.2, 0.2], "c2"),
+            analysis(1, 1, null, "b3"),
+            analysis(2, 2, [0.2, 0.2, 0.4, 0.2], "c4"),
+        ],
+    }));
+    const chart = elements["probability-chart"];
+    assert.equal(withClass(chart, "probability-reference").length, 0);
+    const lines = withClass(chart, "probability-line");
+    assert.deepEqual(lines.map(({attributes}) => attributes.class), [
+        "probability-line south", "probability-line west",
+        "probability-line north", "probability-line east",
+    ]);
+    assert.ok(lines.every(({attributes}) => /^M .* M /.test(attributes.d)));
+    assert.equal(withClass(chart, "probability-point").length, 8);
+    withClass(chart, "probability-target").at(-1).events.focus();
+    assert.equal(elements["probability-detail"].textContent,
+        "Ply 2 / b3 / South 20.0% / West 20.0% / North 40.0% / East 20.0%");
+});
+
+test("best move is off by default and marks a pawn or wall and its reply on human turns", async () => {
+    assert.doesNotMatch(page, /Shortest paths|show-paths/);
+    assert.match(page, /<input type="checkbox" id="show-best-move">/);
+    for (const size of [3, 4, 5, 6, 7, 8, 9]) {
+        for (const players of [2, 4]) {
+            const state = {size, players, pawns: ["b1", "b3", "a2", "c2"].slice(0, players),
+                walls_left: Array(players).fill(1)};
+            const seats = Array(players).fill({kind: "human"});
+            seats[1] = {kind: "engine", player: "search"};
+            const position = {state, seats, legal: ["b2", "b1h"]};
+            const probabilities = Array(players).fill(1 / players);
+            const initial = snapshot({
+                ...position,
+                analysis: [analysis(0, 0, probabilities, "b2", "a1v")],
+            });
+            const {elements, drawn, render} = await ui(initial);
+            const hints = () => drawn("move-hints")[0].children;
+            assert.equal(hints().length, 0);
+            elements["show-best-move"].checked = true;
+            elements["show-best-move"].events.change();
+            const [pawn, wallReply] = hints().map(({attributes}) => attributes);
+            assert.equal(pawn["aria-label"], "Best move b2");
+            assert.equal(pawn.y, String((size - 1.5) * 64 - 24));
+            assert.equal(pawn.width, pawn.height);
+            assert.equal(wallReply["aria-label"], "Expected reply a1v");
+            assert.ok(Number(wallReply.width) < Number(wallReply.height));
+            assert.equal(wallReply.class, `move-hint ${players === 2 ? "north" : "west"} reply`);
+
+            render(snapshot({
+                ...position, analysis: [analysis(0, 0, probabilities, "b1h", "a2")],
+            }));
+            const [wall, pawnReply] = hints().map(({attributes}) => attributes);
+            assert.equal(wall["aria-label"], "Best move b1h");
+            assert.ok(Number(wall.width) > Number(wall.height));
+            assert.equal(pawnReply["aria-label"], "Expected reply a2");
+
+            render(snapshot({...position, record: ["b2"], analysis: initial.analysis}));
+            assert.equal(hints().length, 0);
+            const engineTurn = analysis(1, 1, probabilities, "a2", "b1h");
+            render(snapshot({
+                ...position, state: {...state, to_move: 1}, record: ["b2"],
+                thinking: true, legal: ["a2"], analysis: [...initial.analysis, engineTurn],
+            }));
+            assert.equal(hints().length, 0);
+            render(initial);
+            assert.equal(hints().length, 2);
+            elements["show-best-move"].checked = false;
+            elements["show-best-move"].events.change();
+            assert.equal(hints().length, 0);
+        }
+    }
+});
+
+test("a forced pass uses the turn control or text for a reply", async () => {
+    const {elements, drawn, render} = await ui();
+    elements["show-best-move"].checked = true;
+    const probabilities = [0.5, 0.5];
+    render(snapshot({legal: ["pass"], analysis: [analysis(0, 0, probabilities, "pass", "c4")]}));
+    assert.equal(elements.pass.hidden, false);
+    assert.ok(elements.pass.classes.has("suggested"));
+    assert.equal(drawn("move-hints")[0].children[0].attributes["aria-label"], "Expected reply c4");
+
+    render(snapshot({legal: ["c2"], analysis: [analysis(0, 0, probabilities, "c2", "pass")]}));
+    assert.equal(elements.pass.hidden, true);
+    assert.ok(!elements.pass.classes.has("suggested"));
+    assert.equal(withClass(drawn("move-hints")[0], "pass-reply")[0].textContent, "North would pass");
 });

@@ -2,6 +2,7 @@
 
 const $ = (id) => document.getElementById(id);
 const board = $("board");
+const chart = $("probability-chart");
 const setup = $("setup");
 const form = $("setup-form");
 const tile = 64;
@@ -24,6 +25,9 @@ let busy = false;
 let generation = 0;
 let pollTimer;
 let boardKey;
+let chartKey;
+let hintLayer;
+let hintEntry;
 let wallPreview;
 let hint;
 
@@ -195,61 +199,6 @@ function pointerWall(event) {
     return anchor + (Math.abs(x) >= Math.abs(y) ? "h" : "v");
 }
 
-function edgeKey(first, second) {
-    return first < second ? `${first},${second}` : `${second},${first}`;
-}
-
-// This graph supplies the display overlay only. It never supplies moves.
-function blockedEdges(state) {
-    const edges = new Set();
-    for (const wall of state.placed || []) {
-        const [x, y] = coordinate(wall);
-        const anchor = y * state.size + x;
-        const step = wall.endsWith("h") ? state.size : 1;
-        const offset = wall.endsWith("h") ? 1 : state.size;
-        edges.add(edgeKey(anchor, anchor + step));
-        edges.add(edgeKey(anchor + offset, anchor + offset + step));
-    }
-    return edges;
-}
-
-function shortestPath(start, goal, size, edges) {
-    const queue = [start];
-    const previous = new Map([[start, null]]);
-    for (let index = 0; index < queue.length; index++) {
-        const square = queue[index];
-        const x = square % size;
-        const y = Math.floor(square / size);
-        const atGoal = {top: y === size - 1, bottom: y === 0, right: x === size - 1, left: x === 0};
-        if (atGoal[goal]) {
-            const path = [];
-            for (let point = square; point !== null; point = previous.get(point)) {
-                path.push(center(point % size, Math.floor(point / size), size).join(","));
-            }
-            return path.reverse().join(" ");
-        }
-        for (const [nx, ny] of [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]]) {
-            if (nx < 0 || nx >= size || ny < 0 || ny >= size) continue;
-            const next = ny * size + nx;
-            if (!previous.has(next) && !edges.has(edgeKey(square, next))) {
-                previous.set(next, square);
-                queue.push(next);
-            }
-        }
-    }
-    return "";
-}
-
-function drawPaths(state, names) {
-    const edges = blockedEdges(state);
-    state.pawns.forEach((pawn, index) => {
-        const [x, y] = coordinate(pawn);
-        const name = names[index];
-        const points = shortestPath(y * state.size + x, goalEdges[name], state.size, edges);
-        svg(board, "polyline", {points, class: `path ${name.toLowerCase()}`});
-    });
-}
-
 function drawLastPawnMove(state, names, record) {
     if (record.at(-1)?.length !== 2) return;
     const seat = (record.length - 1) % state.players;
@@ -280,7 +229,6 @@ function drawBoard() {
     const lastAction = record.at(-1);
     board.replaceChildren();
     drawGrid(state.size, names);
-    if ($("show-paths").checked) drawPaths(state, names);
     drawLastPawnMove(state, names, record);
     for (const wall of state.placed || []) {
         svg(board, "rect", {
@@ -294,7 +242,46 @@ function drawBoard() {
         drawDestinations(legal, state.size, names[state.to_move]);
         drawWallTargets(legal, state.size);
     }
+    hintLayer = svg(board, "g", {class: "move-hints"});
+    hintEntry = undefined;
     wallPreview = svg(board, "rect", {rx: 3, class: "preview", visibility: "hidden"});
+}
+
+function drawBestMove() {
+    if (!hintLayer) return;
+    const {state, record} = game;
+    const current = game.analysis?.at(-1);
+    const entry = $("show-best-move").checked && humanTurn()
+        && current?.ply === record.length && current.seat === state.to_move
+        && game.legal.includes(current.action) ? current : null;
+    $("pass").classList.toggle("suggested", entry?.action === "pass");
+    const key = JSON.stringify([entry?.action, entry?.pv[1]]);
+    if (key === hintEntry) return;
+    hintEntry = key;
+    hintLayer.replaceChildren();
+    if (!entry) return;
+    const names = seatOrders[state.players];
+    drawHint(entry.action, state.size, names[entry.seat], false);
+    drawHint(entry.pv[1], state.size, names[(entry.seat + 1) % state.players], true);
+}
+
+function drawHint(action, size, name, reply) {
+    if (!action) return;
+    if (action === "pass") {
+        if (reply) {
+            svg(hintLayer, "text", {x: size * tile / 2, y: -15,
+                class: `pass-reply ${name.toLowerCase()}`}, `${name} would pass`);
+        }
+        return;
+    }
+    const label = `${reply ? "Expected reply" : "Best move"} ${action}`;
+    const className = `move-hint ${name.toLowerCase()}${reply ? " reply" : ""}`;
+    const [x, y] = center(...coordinate(action), size);
+    const shape = action.length === 2
+        ? {x: x - 24, y: y - 24, width: 48, height: 48}
+        : wallRect(action, size);
+    svg(hintLayer, "rect", {...shape, rx: 5, class: className,
+        role: "img", "aria-label": label});
 }
 
 function previewWall(action) {
@@ -365,6 +352,85 @@ function updateAnalysis(names) {
     showText("pv", info?.pv.join(" ") || "-");
 }
 
+function updateChart(names) {
+    const {id, record, analysis = [], analysis_pending: pending, analysis_error: error} = game;
+    const key = JSON.stringify([id, record, analysis, pending, error]);
+    if (key === chartKey) return;
+    chartKey = key;
+    const points = analysis.filter((entry) => entry.win_probability);
+    const legend = $("probability-legend");
+    // SVG elements have no hidden property, so set the attribute directly.
+    chart.toggleAttribute("hidden", points.length === 0);
+    legend.hidden = points.length === 0;
+    const details = error ? "Analysis unavailable."
+        : pending ? "Analysing positions..."
+        : points.length ? "" : "No win probabilities available.";
+    showText("probability-detail", details);
+    chart.replaceChildren();
+    legend.replaceChildren();
+    if (!points.length) return;
+    const seats = names.length === 2 ? [0] : [0, 1, 2, 3];
+    const lastPly = record.length;
+    const left = 38;
+    const right = 295;
+    const x = (ply) => left + (right - left) * ply / Math.max(lastPly, 1);
+    const y = (probability) => 108 - 96 * probability;
+    for (const probability of [0, 0.5, 1]) {
+        const level = y(probability);
+        const reference = probability === 0.5 && names.length === 2;
+        svg(chart, "line", {x1: left, x2: right, y1: level, y2: level,
+            class: reference ? "probability-reference" : "probability-grid"});
+        svg(chart, "text", {x: left - 5, y: level, "text-anchor": "end"},
+            `${100 * probability}%`);
+    }
+    svg(chart, "text", {x: left, y: 124, "text-anchor": "middle"}, "0");
+    if (lastPly) {
+        svg(chart, "text", {x: right, y: 124, "text-anchor": "end"}, lastPly);
+    }
+    svg(chart, "text", {x: (left + right) / 2, y: 124, "text-anchor": "middle"}, "Ply");
+    for (const seat of seats) {
+        drawProbabilitySeries(points, seat, names[seat], x, y);
+        legend.append(html("li", names[seat], names[seat].toLowerCase()));
+    }
+    drawProbabilityTargets(points, seats, names, record, x, details);
+}
+
+function drawProbabilitySeries(points, seat, name, x, y) {
+    const color = name.toLowerCase();
+    const path = points.map(({ply, win_probability: probability}, index) => {
+        const connect = points[index - 1]?.ply === ply - 1;
+        return `${connect ? "L" : "M"} ${x(ply)} ${y(probability[seat])}`;
+    });
+    svg(chart, "path", {d: path.join(" "), class: `probability-line ${color}`,
+        "aria-label": name});
+    for (const {ply, win_probability: probability} of points) {
+        svg(chart, "circle", {cx: x(ply), cy: y(probability[seat]), r: 2.5,
+            class: `probability-point ${color}`});
+    }
+}
+
+function drawProbabilityTargets(points, seats, names, record, x, fallback) {
+    points.forEach(({ply, win_probability: probability}, index) => {
+        const center = x(ply);
+        const left = index ? (center + x(points[index - 1].ply)) / 2 : center - 8;
+        const right = index + 1 < points.length
+            ? (center + x(points[index + 1].ply)) / 2 : center + 8;
+        const action = ply ? record[ply - 1] : "Start";
+        const chances = seats.map((seat) => `${names[seat]} ${(100 * probability[seat]).toFixed(1)}%`);
+        const detail = `Ply ${ply} / ${action} / ${chances.join(" / ")}`;
+        const target = svg(chart, "rect", {x: left, y: 5, width: right - left,
+            height: 110, class: "probability-target", tabindex: 0, role: "img",
+            "aria-label": detail, "data-ply": ply});
+        svg(target, "title", {}, detail);
+        for (const event of ["pointerenter", "focus"]) {
+            target.addEventListener(event, () => showText("probability-detail", detail));
+        }
+        for (const event of ["pointerleave", "blur"]) {
+            target.addEventListener(event, () => showText("probability-detail", fallback));
+        }
+    });
+}
+
 function updateTurn(state, names) {
     const name = names[state.winner ?? state.to_move];
     const finished = state.result !== "ongoing";
@@ -412,6 +478,7 @@ function render() {
     updateTurn(state, names);
     updateControls();
     updateAnalysis(names);
+    updateChart(names);
     showError("error", game.error);
 
     const key = JSON.stringify([
@@ -423,6 +490,7 @@ function render() {
         drawSeats(state, names);
         drawRecord(names);
     }
+    drawBestMove();
 }
 
 async function request(path, body) {
@@ -443,7 +511,9 @@ function gamePath(suffix = "") {
 
 function schedulePoll() {
     clearTimeout(pollTimer);
-    if (!busy && game?.thinking) pollTimer = setTimeout(poll, 150);
+    if (!busy && (game?.thinking || game?.analysis_pending)) {
+        pollTimer = setTimeout(poll, 150);
+    }
 }
 
 async function poll() {
@@ -584,7 +654,7 @@ board.addEventListener("keydown", (event) => {
     }
 });
 
-$("show-paths").addEventListener("change", drawBoard);
+$("show-best-move").addEventListener("change", drawBestMove);
 $("new-game").addEventListener("click", newGame);
 $("board-new-game").addEventListener("click", newGame);
 $("undo").addEventListener("click", undo);
