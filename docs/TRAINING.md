@@ -137,3 +137,44 @@ to `--device cuda`.
 python -m quoridor.arena --config /path/to/nn-5x5.toml --jobs 1 \
     --out runs/arena/ckpt-0012 --json
 ```
+
+## 5x5 results
+
+The first full run used `quoridor/nn/configs/5x5.toml` unchanged on the
+RTX 2060: 150 generations took 11 minutes, and `--resume --generations 300`
+took another 11. Each generation played 1,024 games; self-play produced a
+median of 1,700 training positions/s and 246,000 evaluated leaves/s with a
+median of 800 leaves per evaluator call.
+
+| Generation | Loss | Value accuracy | Mean game length | Draw rate |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 3.05 | 0.53 | 32.0 | 0.07 |
+| 30 | 1.61 | 0.76 | 26.3 | 0.02 |
+| 90 | 1.40 | 0.78 | 20.2 | 0.00 |
+| 150 | 1.26 | 0.80 | 20.8 | 0.00 |
+| 300 | 1.22 | 0.80 | 21.1 | 0.00 |
+
+Ratings against the C++ alpha-beta engine at 200 ms per move for both
+engines, with the network on the GPU and paired openings:
+
+| Checkpoint | Alpha-beta build | Games | Score (W-D-L) | Elo of the network |
+| --- | --- | ---: | ---: | ---: |
+| 30 (CPU inference) | before #20, 1 thread | 40 | 10-0-30 | -191 +/- 124 |
+| 90 | before #20, 1 thread | 40 | 17-0-23 | - |
+| 150 | before #20, 1 thread | 200 | 119-0-81 | +67 +/- 49 |
+| 300 | before #20, 1 thread | 200 | 112-0-88 | +42 +/- 49 |
+| 300 | tuned (#20), 1 thread | 200 | 124-6-70 | +96 +/- 50 |
+| 300 | tuned (#20), 8 threads | 200 | 122-0-78 | +78 +/- 49 |
+
+Strength rose quickly until about generation 150 and then levelled off;
+generations 150 and 300 are within each other's error bars. Evaluation
+took 98% of self-play time at 35% GPU utilisation, so the next gains for
+larger boards come from cheaper inference calls (fewer host-device copies,
+CUDA graphs or a C++ inference path) and from more visits or a larger
+network once the GPU is busy.
+
+The shipped `nn-5x5.toml` pins the alpha-beta engine to one thread so that
+several games can run in parallel without oversubscribing the CPU. Give
+the network engine `"--device", "cuda"` for GPU inference and allow its
+startup in `timeout` (30 s), since loading PyTorch and CUDA takes several
+seconds.
