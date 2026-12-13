@@ -14,6 +14,8 @@ from quoridor.ui.probability import (
     seat_probabilities,
 )
 
+BASE_ENGINE_PLAYERS = ("search", "greedy", "random")
+
 
 class GameError(ValueError):
     """Describe a rejected game request."""
@@ -42,8 +44,8 @@ class Seat:
         if kind not in ("human", "engine"):
             raise GameError("Seat kind must be human or engine")
         player = data.get("player", "search")
-        if player not in ("search", "greedy", "random"):
-            raise GameError("Engine player must be search, greedy or random")
+        if player not in (*BASE_ENGINE_PLAYERS, "network"):
+            raise GameError("Unknown engine player")
         movetime = _integer(
             data.get("movetime_ms", 500), "movetime_ms", 1, 60_000
         )
@@ -97,9 +99,14 @@ class Game:
         command: Sequence[str],
         config: Config,
         *,
+        network_command: Sequence[str] | None = None,
         analysis_time_ms: int = DEFAULT_ANALYSIS_TIME_MS,
         analysis_threads: int = DEFAULT_ANALYSIS_THREADS,
     ):
+        if network_command is None and any(
+            seat.player == "network" for seat in config.seats
+        ):
+            raise GameError("Network seats require --network")
         self.id = uuid4().hex
         self._changed = Condition()
         self._closed = False
@@ -125,7 +132,11 @@ class Game:
             for index, seat in enumerate(config.seats):
                 if seat.kind == "engine":
                     self._engines[index] = self._open(
-                        processes, command, config, seat.player
+                        processes,
+                        command,
+                        config,
+                        seat.player,
+                        network_command=network_command,
                     )
             if analysis_time_ms:
                 analyzer = self._open(processes, command, config, "search")
@@ -152,12 +163,28 @@ class Game:
         command: Sequence[str],
         config: Config,
         player: str,
+        *,
+        network_command: Sequence[str] | None = None,
     ) -> Engine:
-        engine = processes.enter_context(Engine(command))
-        engine.set_option("player", player)
-        engine.newgame(
-            size=config.size, players=config.players, walls=config.walls
-        )
+        network = player == "network"
+        try:
+            if network:
+                assert network_command is not None
+                engine = processes.enter_context(
+                    Engine(network_command, timeout=30)
+                )
+            else:
+                engine = processes.enter_context(Engine(command))
+                engine.set_option("player", player)
+            engine.newgame(
+                size=config.size, players=config.players, walls=config.walls
+            )
+        except QtpError as error:
+            if network:
+                raise QtpError(
+                    f"Network engine could not set up the game: {error}"
+                ) from error
+            raise
         return engine
 
     def start(self) -> None:

@@ -4,6 +4,7 @@ import errno
 import json
 import os
 import socket
+import subprocess
 import sys
 from collections.abc import Callable
 from contextlib import closing, contextmanager
@@ -16,6 +17,7 @@ from time import monotonic, sleep
 import pytest
 
 from quoridor.qtp import Engine
+from quoridor.ui.__main__ import _network_command
 from quoridor.ui.probability import DEFAULT_ANALYSIS_TIME_MS
 from quoridor.ui.server import GameServer
 
@@ -25,6 +27,7 @@ _NATIVE = Path(__file__).resolve().parents[2] / (
 )
 _HUMAN = {"kind": "human"}
 _GREEDY = {"kind": "engine", "player": "greedy", "movetime_ms": 20}
+_NETWORK = {"kind": "engine", "player": "network", "movetime_ms": 20}
 
 
 class _PipeServer(GameServer):
@@ -139,7 +142,7 @@ class Client:
 
 
 @contextmanager
-def running_client(command=_COMMAND, **options):
+def running_client(command=_COMMAND, *, request_timeout=3, **options):
     try:
         server = GameServer(("127.0.0.1", 0), command, **options)
     except PermissionError as error:
@@ -159,7 +162,7 @@ def running_client(command=_COMMAND, **options):
         try:
             yield Client(
                 lambda: HTTPConnection(
-                    "127.0.0.1", server.server_port, timeout=3
+                    "127.0.0.1", server.server_port, timeout=request_timeout
                 )
             )
         finally:
@@ -191,6 +194,151 @@ def test_serves_static_files(client, path, mime, marker):
     status, body, content_type = client.request(path)
     assert (status, content_type) == (200, f"{mime}; charset=utf-8")
     assert marker in body
+
+
+def test_network_option_requires_a_checkpoint(client):
+    status, options, _ = client.request("/api/options")
+    assert status == 200
+    assert options["engine_players"] == ["search", "greedy", "random"]
+    status, body, _ = client.request(
+        "/api/games", {"seats": [_HUMAN, _NETWORK]}
+    )
+    assert status == 400
+    assert body["error"] == "Network seats require --network"
+
+
+@pytest.mark.parametrize("problem", ["missing", "invalid", "shape"])
+def test_cli_rejects_bad_checkpoint_before_serving(tmp_path, problem):
+    path = tmp_path / "checkpoint.pt"
+    if problem == "invalid":
+        path.write_bytes(b"not a checkpoint")
+    elif problem == "shape":
+        torch = pytest.importorskip("torch")
+        pytest.importorskip("quoridor._core", reason="run make build first")
+        model = pytest.importorskip("quoridor.nn.model")
+        network = model.Network(blocks=1, channels=8)
+        torch.save(
+            {
+                "config": {
+                    "model": {"blocks": 1, "channels": 16},
+                    "cpu_threads": 1,
+                },
+                "model": network.state_dict(),
+            },
+            path,
+        )
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "quoridor.ui",
+            "--network",
+            str(path),
+            "--network-device",
+            "cpu",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=35,
+        check=False,
+    )
+    assert result.returncode == 1
+    assert result.stdout == ""
+    (message,) = result.stderr.splitlines()
+    assert message.startswith("Could not load network checkpoint ")
+    assert str(path) in message
+    if problem == "shape":
+        assert "size mismatch" in message
+    if problem == "invalid":
+        assert message.endswith(": not a training checkpoint")
+        assert "weights_only" not in message
+
+
+def test_network_newgame_error_preserves_active_game():
+    rejecting_engine = (
+        sys.executable,
+        "-u",
+        "-c",
+        "import sys\n"
+        "for line in sys.stdin:\n"
+        "    if line == 'qtp\\n':\n"
+        "        print('id name restricted\\nid version 1\\nok')\n"
+        "    elif line.startswith('newgame '):\n"
+        "        print('error unsupported board size')\n"
+        "    elif line == 'quit\\n':\n"
+        "        break\n"
+        "    else:\n"
+        "        print('ok')\n",
+    )
+    with running_client(
+        network_command=rejecting_engine, analysis_time_ms=0
+    ) as client:
+        first = client.new(9, 10, [_HUMAN, _HUMAN])
+        status, body, _ = client.request(
+            "/api/games", {"size": 7, "seats": [_HUMAN, _NETWORK]}
+        )
+        assert status == 502
+        assert body["error"] == (
+            "Network engine could not set up the game: unsupported board size"
+        )
+        assert client.game(first["id"]) == first
+
+
+def test_human_plays_a_network_on_nine_by_nine(tmp_path, monkeypatch):
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("quoridor._core", reason="run make build first")
+    model = pytest.importorskip("quoridor.nn.model")
+    settings = {"blocks": 1, "channels": 8}
+    with torch.random.fork_rng(devices=[]):
+        torch.random.default_generator.manual_seed(27)
+        network = model.Network(**settings)
+    path = tmp_path / "tiny network.pt"
+    torch.save(
+        {
+            "config": {"model": settings, "cpu_threads": 1},
+            "model": network.state_dict(),
+        },
+        path,
+    )
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    command = _network_command(path, "auto")
+    assert command[-2:] == ["--device", "cpu"]
+    original_go = Engine.go
+    network_movetimes = []
+
+    def go(engine, **limits):
+        if engine.identity.name == "quoridor-nn":
+            network_movetimes.append(limits["movetime"])
+        return original_go(engine, **limits)
+
+    monkeypatch.setattr(Engine, "go", go)
+    with running_client(
+        network_command=command, analysis_time_ms=0, request_timeout=35
+    ) as client:
+        status, options, _ = client.request("/api/options")
+        assert status == 200
+        assert options["engine_players"] == [
+            "search",
+            "greedy",
+            "random",
+            "network",
+        ]
+        snapshot = client.new(9, 0, [_HUMAN, _NETWORK])
+        game_id = snapshot["id"]
+        assert snapshot["seats"][1] == _NETWORK
+        assert snapshot["state"]["size"] == 9
+        for _ in range(8):
+            action = max(snapshot["legal"], key=lambda move: int(move[1:]))
+            played = client.move(game_id, action)
+            snapshot = client.wait_for_human_or_end(game_id)
+            if played["state"]["result"] == "ongoing":
+                assert snapshot["record"][-1] in played["legal"]
+                assert snapshot["info_seat"] == 1
+            if snapshot["state"]["result"] == "win":
+                break
+        assert snapshot["state"]["result"] == "win"
+        assert network_movetimes == [20] * (len(snapshot["record"]) // 2)
+        assert client.undo(game_id)["state"]["to_move"] == 0
 
 
 def test_human_wins_against_engine_and_can_undo(client):

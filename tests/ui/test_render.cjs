@@ -33,6 +33,7 @@ class Element {
     addEventListener(name, listener) { this.events[name] = listener; }
     closest() { return this.dataset.action ? this : null; }
     showModal() { this.open = true; }
+    close() { this.open = false; }
 
     getScreenCTM() {
         const [x, y] = this.attributes.transform.match(/\d+/g).map(Number);
@@ -73,7 +74,9 @@ function snapshot({record = [], state = {}, ...overrides} = {}) {
     };
 }
 
-async function ui(initial = snapshot()) {
+async function ui(initial = snapshot(), {
+    enginePlayers = ["search", "greedy", "random"], createGame,
+} = {}) {
     const svgIds = new Set(Array.from(page.matchAll(/<svg\b[^>]*\bid="([^"]+)"/g), ([, id]) => id));
     const elements = Object.fromEntries(Array.from(page.matchAll(/\bid="([^"]+)"/g),
         ([, id]) => [id, svgIds.has(id) ? new SvgElement() : new Element()]));
@@ -89,7 +92,9 @@ async function ui(initial = snapshot()) {
             createElementNS: () => new Element(),
             addEventListener() {},
         },
-        DOMPoint, Option: class {}, FormData: class {get(key) { return fields.get(key); }},
+        DOMPoint, Option: class {
+            constructor(text, value) { Object.assign(this, {text, value}); }
+        }, FormData: class {get(key) { return fields.get(key); }},
         clearTimeout(callback) {
             if (nextPoll === callback) nextPoll = undefined;
         },
@@ -99,6 +104,10 @@ async function ui(initial = snapshot()) {
         },
         async fetch(path, options = {}) {
             requests.push([path, options.body === undefined ? undefined : JSON.parse(options.body)]);
+            if (path === "/api/options") {
+                return {ok: true, json: async () => ({engine_players: enginePlayers})};
+            }
+            if (path === "/api/games" && createGame) return createGame(requests.at(-1)[1]);
             return {ok: true, json: async () => response};
         },
     });
@@ -106,7 +115,7 @@ async function ui(initial = snapshot()) {
     await new Promise(setImmediate);
     const board = elements.board;
     return {
-        elements, requests, board,
+        elements, requests, board, fields,
         render(next) {
             context.next = next;
             runInContext("game = next; render();", context);
@@ -184,7 +193,7 @@ test("unavailable orientation previews without submitting and legal walls take k
     board.events.pointermove(event);
     assert.equal(elements["board-hint"].textContent, "Wall b2h is unavailable.");
     board.events.click(event);
-    assert.equal(requests.length, 1);
+    assert.equal(requests.length, 2);
 
     const [control, ...others] = drawn("wall-control");
     assert.equal(others.length, 0);
@@ -199,7 +208,40 @@ test("unavailable orientation previews without submitting and legal walls take k
         assert.deepEqual(requests.at(-1), ["/api/games/game/actions", {action: "b2v"}]);
         await new Promise(setImmediate);
     }
-    assert.equal(requests.length, 3);
+    assert.equal(requests.length, 4);
+});
+
+test("setup lists available players and shows network startup and rejection", async () => {
+    const basePlayers = ["search", "greedy", "random"];
+    const initial = snapshot();
+    const choices = (elements) => elements["seat-settings"].children[1]
+        .children[1].children[1].children[0].children.map(({value}) => value);
+    const withoutNetwork = await ui(initial);
+    assert.deepEqual(choices(withoutNetwork.elements), basePlayers);
+
+    let finish;
+    const pending = new Promise((resolve) => { finish = resolve; });
+    const {elements, fields} = await ui(initial, {
+        enginePlayers: [...basePlayers, "network"],
+        createGame: ({seats}) => seats[1].player === "network"
+            ? pending : {ok: true, json: async () => initial},
+    });
+    assert.deepEqual(choices(elements), [...basePlayers, "network"]);
+    fields.set("South-kind", "human");
+    fields.set("North-kind", "engine");
+    fields.set("North-player", "network");
+    fields.set("North-movetime", "150");
+    elements["new-game"].events.click();
+    const submit = elements["setup-form"].events.submit({preventDefault() {}});
+    assert.equal(elements["setup-status"].textContent, "Starting network engine...");
+    assert.equal(elements["start-game"].disabled, true);
+    const error = "Network engine could not set up the game: unsupported board size";
+    finish({ok: false, json: async () => ({error})});
+    await submit;
+    assert.equal(elements.setup.open, true);
+    assert.equal(elements["setup-error"].textContent, error);
+    assert.equal(elements["setup-status"].textContent, "");
+    assert.equal(elements["start-game"].disabled, false);
 });
 
 test("game over shows the winner or draw and opens setup from the board", async () => {
@@ -275,6 +317,19 @@ test("analysis scores retain the engine seat after the turn changes", async () =
         assert.equal(elements["analysis-seat"].textContent, "North");
         assert.equal(elements.turn.textContent, "South to move");
     }
+    render(snapshot({
+        seats: [{kind: "human"}, {kind: "engine", player: "network"}],
+        info: {score_type: "cp", score: 48, depth: 3, pv: ["c4"]}, info_seat: 1,
+    }));
+    assert.equal(elements.score.textContent, "74% expected for North");
+    render(snapshot({
+        state: {
+            players: 4, pawns: ["c1", "e3", "c5", "a3"], walls_left: [2, 2, 2, 2],
+        },
+        seats: [{kind: "human"}, {kind: "engine", player: "network"}, {kind: "human"}, {kind: "human"}],
+        info: {score_type: "cp", score: 10, depth: 3, pv: ["c4"]}, info_seat: 1,
+    }));
+    assert.match(elements.score.textContent, /^35% expected for /);
 });
 
 test("probability chart polls on human turns and truncates after undo or a new game", async () => {
