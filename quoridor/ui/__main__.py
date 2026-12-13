@@ -17,10 +17,53 @@ _DEFAULT_ENGINE = (
 _DEFAULT_HOST = "127.0.0.1"
 
 
+def _network_command(path: Path, requested_device: str) -> list[str]:
+    try:
+        if not path.is_file():
+            raise FileNotFoundError("expected a checkpoint file")
+
+        import torch
+
+        from quoridor.nn.inference import Evaluator, resolve_device
+
+        try:
+            checkpoint = torch.load(
+                path, map_location="cpu", weights_only=True
+            )
+        except Exception:
+            # torch's message suggests unsafe loading; do not repeat it.
+            raise ValueError("not a training checkpoint") from None
+        Evaluator.from_checkpoint(checkpoint, torch.device("cpu"))
+        device = resolve_device(requested_device)
+    except Exception as error:
+        # Checkpoint parsing and model loading can raise different errors.
+        message = " ".join(str(error).splitlines())
+        raise SystemExit(
+            f"Could not load network checkpoint {str(path)!r}: {message}"
+        ) from None
+
+    return [
+        sys.executable,
+        "-m",
+        "quoridor.nn.engine",
+        "--checkpoint",
+        str(path),
+        "--device",
+        device.type,
+    ]
+
+
 def main() -> None:
     """Parse the CLI and serve the browser until interrupted."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--engine", help="QTP command with optional arguments")
+    parser.add_argument("--network", type=Path, help="Network checkpoint file")
+    parser.add_argument(
+        "--network-device",
+        choices=("auto", "cpu", "cuda"),
+        default="auto",
+        help="Device for network seats (default: %(default)s)",
+    )
     parser.add_argument("--host", default=_DEFAULT_HOST)
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument(
@@ -40,6 +83,11 @@ def main() -> None:
         parser.error("--analysis-time-ms must be between 0 and 60000")
     if not 1 <= args.analysis_threads <= 64:
         parser.error("--analysis-threads must be between 1 and 64")
+    network_command = (
+        _network_command(args.network, args.network_device)
+        if args.network is not None
+        else None
+    )
     if args.engine is not None:
         try:
             command = shlex.split(args.engine)
@@ -56,6 +104,7 @@ def main() -> None:
     with GameServer(
         (args.host, args.port),
         command,
+        network_command=network_command,
         analysis_time_ms=args.analysis_time_ms,
         analysis_threads=args.analysis_threads,
     ) as server:

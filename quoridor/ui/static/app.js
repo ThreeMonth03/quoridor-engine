@@ -21,6 +21,7 @@ const seatDefaults = Object.fromEntries(
 );
 
 let game;
+let enginePlayers;
 let busy = false;
 let generation = 0;
 let pollTimer;
@@ -334,9 +335,15 @@ function drawRecord(names) {
     list.scrollTop = list.scrollHeight;
 }
 
-function evaluation(info, name) {
+function evaluation(info, name, player, players) {
     if (info.score === null) return "Unavailable";
     if (info.score_type === "cp") {
+        if (player === "network") {
+            // The network reports win minus loss with two players and its
+            // outcome share above an even 25% with four.
+            const share = players === 4 ? info.score + 25 : (info.score + 100) / 2;
+            return `${Math.round(share)}% expected for ${name}`;
+        }
         return `${info.score > 0 ? "+" : ""}${(info.score / 100).toFixed(2)} steps for ${name}`;
     }
     return `mate in ${info.score} ${info.score_type === "win" ? "for" : "against"} ${name}`;
@@ -348,7 +355,7 @@ function updateAnalysis(names) {
     $("analysis-panel").hidden = !thinking && !info;
     showText("analysis-seat", names[seat] || "");
     showText("depth", info ? String(info.depth) : "-");
-    showText("score", info ? evaluation(info, names[seat]) : "-");
+    showText("score", info ? evaluation(info, names[seat], game.seats[seat].player, names.length) : "-");
     showText("pv", info?.pv.join(" ") || "-");
 }
 
@@ -469,6 +476,7 @@ function updateControls() {
     $("pass").hidden = !humanTurn() || !game.legal.includes("pass");
     $("pass").disabled = busy;
     $("start-game").disabled = busy;
+    $("cancel-setup").disabled = busy;
 }
 
 function render() {
@@ -573,7 +581,7 @@ function seatFields(name) {
 
     const player = html("select");
     player.name = `${name}-player`;
-    for (const option of ["search", "greedy", "random"]) {
+    for (const option of enginePlayers) {
         player.add(new Option(option[0].toUpperCase() + option.slice(1), option));
     }
     player.value = seatDefaults[name].player;
@@ -627,7 +635,7 @@ function readSettings() {
 }
 
 function newGame() {
-    if (setup.open) return;
+    if (!enginePlayers || setup.open) return;
     showError("setup-error", "");
     setup.showModal();
 }
@@ -660,6 +668,9 @@ $("board-new-game").addEventListener("click", newGame);
 $("undo").addEventListener("click", undo);
 $("pass").addEventListener("click", () => move("pass"));
 $("cancel-setup").addEventListener("click", () => setup.close());
+setup.addEventListener("cancel", (event) => {
+    if (busy) event.preventDefault();
+});
 form.elements.players.addEventListener("change", () => {
     const walls = form.elements.walls;
     if (Number(walls.value) === (form.elements.players.value === "4" ? 10 : 5)) {
@@ -669,7 +680,14 @@ form.elements.players.addEventListener("change", () => {
 });
 form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (await submit("/api/games", readSettings(), "setup-error")) setup.close();
+    if (busy) return;
+    const settings = readSettings();
+    if (settings.seats.some((seat) => seat.player === "network")) {
+        showText("setup-status", "Starting network engine...");
+    }
+    const started = await submit("/api/games", settings, "setup-error");
+    showText("setup-status", "");
+    if (started) setup.close();
 });
 document.addEventListener("keydown", (event) => {
     if (setup.open || event.altKey || event.ctrlKey || event.metaKey || event.repeat) return;
@@ -678,10 +696,20 @@ document.addEventListener("keydown", (event) => {
     if (event.key.toLowerCase() === "u") undo();
 });
 
-updateSeatSettings();
-submit("/api/games", readSettings()).then((started) => {
-    if (!started && !game) {
+async function initialize() {
+    try {
+        ({engine_players: enginePlayers} = await request("/api/options"));
+        updateSeatSettings();
+        $("new-game").disabled = false;
+        if (!await submit("/api/games", readSettings())) {
+            showText("turn", "Game unavailable");
+            showText("board-hint", "Open New game to try again.");
+        }
+    } catch (error) {
+        showError("error", error.message);
         showText("turn", "Game unavailable");
-        showText("board-hint", "Open New game to try again.");
+        showText("board-hint", "Reload this page to try again.");
     }
-});
+}
+
+initialize();

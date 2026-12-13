@@ -13,7 +13,7 @@ python -m quoridor.ui
 The server uses `build/release/bin/quoridor_engine` when that binary exists.
 Run `make build` to build it. Without that binary, the server starts the
 Python reference engine. The UI needs no browser build step or Python
-packages beyond the standard library.
+packages beyond the standard library for the built-in players.
 
 Use `--engine` to pass a different QTP command, including any arguments.
 Use `--host` or `--port` to change the listening address. Press Ctrl+C in
@@ -33,6 +33,27 @@ keep their own options and have priority. The analyser works through
 missed positions when those seats are idle, including after the game ends.
 Engines that omit QTP scores can still supply hints. The Python reference
 engine is one example.
+
+## Play against a checkpoint
+
+Build the native Python extension with `make build`, then start the UI
+in the Python environment with PyTorch installed.
+
+```sh
+python -m quoridor.ui --network runs/9x9/ckpt-NNNN.pt
+```
+
+In **New game**, choose a 9 by 9 board with two players. Leave one seat
+set to **Human** and set the other to **Engine** with **Network** as its
+player. The seat's time per move is the network's MCTS time limit.
+Use `--network-device cpu` or `--network-device cuda` to select a device.
+The default, `auto`, uses CUDA when PyTorch reports it is available.
+
+The server loads the checkpoint on CPU before listening and exits if loading
+fails. Starting a network game can take several seconds while the engine
+loads. If the engine rejects the selected game settings, the setup dialog
+shows the reason. The chart and best-move hint still use the separate
+search analyser.
 
 ## Play
 
@@ -68,6 +89,9 @@ engine is one example.
   move list.
 
 ## Snapshot API
+
+`GET /api/options` returns an `engine_players` array for game setup.
+It includes `network` when the server starts with a valid checkpoint.
 
 Successful game creation, read, move, and undo responses include an
 `analysis` list in ply order. Ply 0 is the starting position; ply `n`

@@ -1,8 +1,11 @@
 """Serve the local board and its JSON API.
 
+GET /api/options lists the available engine_players, including network
+when a checkpoint was configured at startup.
+
 POST /api/games accepts size, players, walls, and one seats entry per
 player. Each entry has a kind (human or engine), and an engine can specify
-player (search, greedy or random) and movetime_ms (1 through 60000).
+player (search, greedy, random or network) and movetime_ms (1 through 60000).
 Creation replaces the server's current game after successful setup.
 
 GET /api/games/<id> reads the game. POST /api/games/<id>/actions accepts
@@ -30,7 +33,7 @@ from pathlib import Path
 from threading import Lock
 
 from quoridor.qtp import QtpError
-from quoridor.ui.game import Config, Game, GameError
+from quoridor.ui.game import BASE_ENGINE_PLAYERS, Config, Game, GameError
 from quoridor.ui.probability import (
     DEFAULT_ANALYSIS_THREADS,
     DEFAULT_ANALYSIS_TIME_MS,
@@ -57,21 +60,33 @@ class GameServer(ThreadingHTTPServer):
         command: Sequence[str],
         *,
         bind_and_activate: bool = True,
+        network_command: Sequence[str] | None = None,
         analysis_time_ms: int = DEFAULT_ANALYSIS_TIME_MS,
         analysis_threads: int = DEFAULT_ANALYSIS_THREADS,
     ):
         self._command = tuple(command)
+        self._network_command = (
+            tuple(network_command) if network_command is not None else None
+        )
         self._analysis_time_ms = analysis_time_ms
         self._analysis_threads = analysis_threads
         self._game: Game | None = None
         self._lock = Lock()
         super().__init__(address, Handler, bind_and_activate)
 
+    @property
+    def engine_players(self) -> tuple[str, ...]:
+        """List the engine players available for game setup."""
+        if self._network_command is not None:
+            return (*BASE_ENGINE_PLAYERS, "network")
+        return BASE_ENGINE_PLAYERS
+
     def new_game(self, config: Config) -> dict:
         """Replace the active game after its subprocesses are ready."""
         game = Game(
             self._command,
             config,
+            network_command=self._network_command,
             analysis_time_ms=self._analysis_time_ms,
             analysis_threads=self._analysis_threads,
         )
@@ -108,6 +123,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         path = self.path.partition("?")[0]
+        if path == "/api/options":
+            self._json(
+                HTTPStatus.OK, {"engine_players": self.server.engine_players}
+            )
+            return
         if path in _STATIC_FILES:
             filename, content_type = _STATIC_FILES[path]
             self._send(

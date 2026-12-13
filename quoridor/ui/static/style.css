@@ -469,7 +469,8 @@ dialog::backdrop { background: #0c1311cc; }
 
 #seat-settings legend { color: var(--seat); padding: 0 0.35rem; font-weight: 650; }
 
-#setup-form footer { display: flex; justify-content: flex-end; }
+#setup-form footer { display: flex; align-items: center; gap: 12px; }
+#start-game { margin-left: auto; }
 
 @media (max-width: 760px) {
     .workspace { grid-template-columns: minmax(0, 1fr); }

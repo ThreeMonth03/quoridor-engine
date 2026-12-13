@@ -14,7 +14,7 @@
                 <span class="brand-mark" aria-hidden="true"></span>
                 <h1>Quoridor</h1>
             </div>
-            <button class="primary" id="new-game" type="button">
+            <button class="primary" id="new-game" type="button" disabled>
                 New game <kbd>N</kbd>
             </button>
         </div>
@@ -129,6 +129,7 @@
             <div id="seat-settings"></div>
             <p class="callout" id="setup-error" role="alert" hidden></p>
             <footer>
+                <span id="setup-status" role="status"></span>
                 <button class="primary" id="start-game" type="submit">Start game</button>
             </footer>
         </form>
