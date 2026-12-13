@@ -1,17 +1,218 @@
 #include <quoridor/mcts/selfplay.hpp>
-
+#include <quoridor/mcts/tree.hpp>
 #include <quoridor/nn/encoding.hpp>
+#include <quoridor/rules/notation.hpp>
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <limits>
 #include <numeric>
 
 namespace quoridor
 {
 namespace
 {
+
+void evaluate_gumbel_root(mcts::detail::Tree & tree, std::span<const float> logits, const std::array<float, 5> & probs = {0, 0, 0, 0, 1})
+{
+    const auto root = tree.select();
+    ASSERT_EQ(root.node, 0);
+    ASSERT_TRUE(root.leaf);
+    tree.evaluate(root.node, *root.leaf, logits, probs);
+}
+
+TEST(GumbelRoot, SamplesDistinctLegalActionsBySeed)
+{
+    constexpr int SIZE = 5;
+    constexpr int CANDIDATES = 5;
+    const auto state = GameState::initial({.size = SIZE, .walls = 2, .max_plies = 1});
+    std::array<float, nn::policy_size(SIZE)> logits{};
+    const int favored = nn::action_to_index(state, parse_action("c2", SIZE));
+    logits[favored] = 1000.0F;
+    const auto draw = [&](std::uint64_t seed)
+    {
+        std::mt19937_64 rng(seed);
+        mcts::detail::Tree tree(state, {});
+        tree.reserve(1 + CANDIDATES);
+        tree.reset_gumbel(state, rng, CANDIDATES, CANDIDATES);
+        evaluate_gumbel_root(tree, logits);
+        for (int visit = 0; visit < CANDIDATES; ++visit)
+        {
+            EXPECT_TRUE(tree.select().progressed);
+        }
+        return tree.result().visit_counts;
+    };
+
+    const auto first = draw(17);
+    EXPECT_EQ(first, draw(17));
+    EXPECT_NE(first, draw(23));
+    EXPECT_EQ(std::accumulate(first.begin(), first.end(), 0), CANDIDATES);
+    EXPECT_EQ(std::ranges::count(first, 1), CANDIDATES);
+    EXPECT_EQ(first[favored], 1);
+    std::array<std::uint8_t, logits.size()> mask{};
+    nn::encode_policy_mask(state, mask);
+    for (std::size_t index = 0; index < mask.size(); ++index)
+    {
+        EXPECT_LE(first[index], mask[index]);
+    }
+}
+
+TEST(GumbelRoot, HalvesSurvivorsAndSpendsTheFullBudget)
+{
+    constexpr int SIZE = 5;
+    const auto state = GameState::initial({.size = SIZE, .walls = 4, .max_plies = 1});
+    const std::array<float, nn::policy_size(SIZE)> logits{};
+    for (const int budget : {4, 16, 32, 33})
+    {
+        SCOPED_TRACE(budget);
+        std::mt19937_64 rng(13);
+        mcts::detail::Tree tree(state, {});
+        tree.reserve(1 + budget);
+        tree.reset_gumbel(state, rng, budget, 16);
+        evaluate_gumbel_root(tree, logits);
+        const auto check_phase = [&](int simulations, int survivors, int rounds)
+        {
+            const auto before = tree.result().visit_counts;
+            for (int visit = 0; visit < simulations; ++visit)
+            {
+                ASSERT_TRUE(tree.select().progressed);
+            }
+            const auto after = tree.result().visit_counts;
+            const int previous_max = *std::ranges::max_element(before);
+            int changed = 0;
+            for (std::size_t index = 0; index < after.size(); ++index)
+            {
+                const int added = after[index] - before[index];
+                if (added != 0)
+                {
+                    ++changed;
+                    EXPECT_EQ(added, rounds);
+                    EXPECT_EQ(before[index], previous_max);
+                }
+            }
+            EXPECT_EQ(changed, survivors);
+        };
+        const int initial = std::min(budget, 16);
+        check_phase(initial, initial, 1);
+        if (budget >= 32)
+        {
+            check_phase(8, 8, 1);
+            check_phase(4, 4, 1);
+            check_phase(4, 2, 2);
+        }
+        if (budget == 33)
+        {
+            check_phase(1, 1, 1);
+        }
+        EXPECT_EQ(tree.visits(), budget);
+        EXPECT_FALSE(tree.select().progressed);
+    }
+}
+
+TEST(GumbelRoot, WritesPriorWithoutVisitsAndUsesTheMixedValueAfterSearch)
+{
+    constexpr int SIZE = 5;
+    const auto state = GameState::initial({.size = SIZE, .walls = 0});
+    const auto low_value = parse_action("b1", SIZE);
+    const auto high_value = parse_action("c2", SIZE);
+    const auto unvisited = parse_action("d1", SIZE);
+    const int low_index = nn::action_to_index(state, low_value);
+    const int high_index = nn::action_to_index(state, high_value);
+    const int unvisited_index = nn::action_to_index(state, unvisited);
+    std::array<float, nn::policy_size(SIZE)> logits{};
+    logits[high_index] = std::log(0.5F);
+    logits[unvisited_index] = -7.0F;
+    std::mt19937_64 rng(13);
+    mcts::detail::Tree tree(state, {});
+    tree.reserve(3);
+    tree.reset_gumbel(state, rng, 2, 2);
+    evaluate_gumbel_root(tree, logits, {0.625F, 0.375F, 0, 0, 0});
+
+    std::array<std::uint8_t, logits.size()> mask{};
+    std::array<float, logits.size()> policy{};
+    nn::encode_policy_mask(state, mask);
+    tree.write_policy(policy);
+    const double prior_total = 1.5 + std::exp(-7.0);
+    EXPECT_NEAR(policy[low_index], 1.0 / prior_total, 1e-7);
+    EXPECT_NEAR(policy[high_index], 0.5 / prior_total, 1e-7);
+    EXPECT_NEAR(policy[unvisited_index], std::exp(-7.0) / prior_total, 1e-9);
+    EXPECT_NEAR(std::accumulate(policy.begin(), policy.end(), 0.0), 1.0, 1e-7);
+    for (std::size_t index = 0; index < mask.size(); ++index)
+    {
+        if (mask[index] == 0)
+        {
+            EXPECT_EQ(policy[index], 0.0F);
+        }
+    }
+
+    // Both candidates can be queued before any leaf value is backed up.
+    const auto first = tree.select();
+    const auto second = tree.select();
+    ASSERT_TRUE(first.leaf);
+    ASSERT_TRUE(second.leaf);
+    EXPECT_EQ(tree.pending_visits(), 2);
+    EXPECT_FALSE(tree.select().progressed);
+    for (const auto & selection : {first, second})
+    {
+        const auto square = selection.leaf->pawn_square(0);
+        ASSERT_TRUE(square == low_value.square || square == high_value.square);
+        const float win = square == low_value.square ? 0.375F : 0.5625F;
+        const std::array probs{1.0F - win, win, 0.0F, 0.0F, 0.0F};
+        tree.evaluate(selection.node, *selection.leaf, logits, probs);
+    }
+    EXPECT_EQ(tree.visits(), 2);
+    EXPECT_EQ(tree.best_action(), high_value);
+    tree.write_policy(policy);
+    // Q = [-0.25, 0.125]. The prior-weighted Q is -0.125, so the mixed value is 0.
+    const double low_weight = std::exp(-51.0 * 0.25);
+    const double high_weight = 0.5 * std::exp(51.0 * 0.125);
+    const double unvisited_weight = std::exp(-7.0);
+    const double total = low_weight + high_weight + unvisited_weight;
+    EXPECT_NEAR(policy[low_index], low_weight / total, 1e-11);
+    EXPECT_NEAR(policy[high_index], high_weight / total, 1e-7);
+    EXPECT_NEAR(policy[unvisited_index], unvisited_weight / total, 1e-10);
+    EXPECT_NEAR(std::accumulate(policy.begin(), policy.end(), 0.0), 1.0, 1e-7);
+    for (std::size_t index = 0; index < mask.size(); ++index)
+    {
+        if (mask[index] == 0)
+        {
+            EXPECT_EQ(policy[index], 0.0F);
+        }
+    }
+}
+
+TEST(GumbelRoot, SpendsEveryVisitOnAForcedPass)
+{
+    constexpr int SIZE = 3;
+    constexpr int BUDGET = 7;
+    auto state = GameState::initial({.size = SIZE, .players = 4, .walls = 1, .max_plies = 5});
+    for (const auto move : {"b1v", "b2", "a1v", "c3"})
+    {
+        state.apply_checked(parse_action(move, SIZE));
+    }
+    std::mt19937_64 rng(13);
+    mcts::detail::Tree tree(state, {});
+    tree.reserve(1 + BUDGET);
+    tree.reset_gumbel(state, rng, BUDGET, 16);
+    std::array<float, nn::policy_size(SIZE)> logits;
+    logits.fill(-std::numeric_limits<float>::infinity());
+    evaluate_gumbel_root(tree, logits);
+    for (int visit = 0; visit < BUDGET; ++visit)
+    {
+        ASSERT_TRUE(tree.select().progressed);
+    }
+    EXPECT_EQ(tree.visits(), BUDGET);
+    EXPECT_FALSE(tree.select().progressed);
+    const auto pass = parse_action("pass", SIZE);
+    EXPECT_EQ(tree.best_action(), pass);
+    std::array<float, logits.size()> policy{};
+    tree.write_policy(policy);
+    EXPECT_EQ(policy[nn::action_to_index(state, pass)], 1.0F);
+    EXPECT_EQ(std::accumulate(policy.begin(), policy.end(), 0.0F), 1.0F);
+}
 
 TEST(SelfPlayPool, FinishesGamesAcrossPartialBatchesAndLabelsDraws)
 {

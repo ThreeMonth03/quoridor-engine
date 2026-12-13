@@ -34,6 +34,7 @@ public:
     // Reserve storage outside selection. A traversal creates at most one node.
     void reserve(int nodes);
     void reset(const GameState & state, std::mt19937_64 * noise_rng);
+    void reset_gumbel(const GameState & state, std::mt19937_64 & rng, int budget, int action_limit);
     Selection select(bool revisit_terminal = true);
     void write_mask(int node, std::span<std::uint8_t> mask) const;
     void validate_logits(int node, std::span<const float> logits) const;
@@ -66,6 +67,30 @@ private:
         bool blocked = false;
     }; /* end struct Node */
 
+    struct GumbelCandidate
+    {
+        int edge;
+        double noisy_logit;
+    }; /* end struct GumbelCandidate */
+
+    struct GumbelRoot
+    {
+        std::mt19937_64 * rng;
+        int budget;
+        int action_limit;
+        int count = 0;
+        int visits_per_action = 0;
+        int phase_end = 0;
+        std::array<double, ActionList::CAPACITY> logits{};
+        std::array<GumbelCandidate, ActionList::CAPACITY> candidates{};
+    }; /* end struct GumbelRoot */
+
+    struct GumbelValues
+    {
+        double mixed_value;
+        double scale;
+    }; /* end struct GumbelValues */
+
     std::span<Edge> edges(int node);
     std::span<const Edge> edges(int node) const;
     void open_edges(int node, const GameState & state);
@@ -74,6 +99,14 @@ private:
     int select_edge(int node, int player) const;
     int most_visited(int node) const;
     int visits(const Edge & edge) const;
+    void start_gumbel(GumbelRoot & root, std::span<const float> logits, float maximum);
+    void schedule_gumbel_phase(GumbelRoot & root) const;
+    void advance_gumbel_phase();
+    int select_gumbel_edge(const GumbelRoot & root) const;
+    int best_gumbel_edge(const GumbelRoot & root) const;
+    GumbelValues gumbel_values() const;
+    double scaled_completed_q(const Edge & edge, GumbelValues values) const;
+    void write_gumbel_policy(const GumbelRoot & root, std::span<float> policy) const;
 
     GameState m_state;
     SearchConfig m_config;
@@ -81,6 +114,7 @@ private:
     std::vector<Edge> m_edges;
     seat_values_type m_root_evaluation{};
     std::mt19937_64 * m_noise_rng = nullptr;
+    std::optional<GumbelRoot> m_gumbel;
 }; /* end class Tree */
 
 class Batch

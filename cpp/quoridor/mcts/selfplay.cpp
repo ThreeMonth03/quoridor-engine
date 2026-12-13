@@ -60,7 +60,14 @@ void Game::start_turn(const SelfPlayConfig & config, const GameState & state)
 {
     m_full = std::bernoulli_distribution(config.full_probability)(m_rng);
     m_budget = m_full ? config.full_visits : config.fast_visits;
-    m_tree.reset(state, m_full ? &m_rng : nullptr);
+    if (config.root == RootRule::GUMBEL)
+    {
+        m_tree.reset_gumbel(state, m_rng, m_budget, config.gumbel_actions);
+    }
+    else
+    {
+        m_tree.reset(state, m_full ? &m_rng : nullptr);
+    }
 }
 
 void Game::record()
@@ -89,7 +96,8 @@ bool Game::finish_turn(const SelfPlayConfig & config, std::vector<SelfPlayResult
     {
         record();
     }
-    const auto action = state.ply() < static_cast<std::uint64_t>(config.temperature_plies) ? m_tree.sample_action(m_rng) : m_tree.best_action();
+    const bool sample_visits = config.root == RootRule::PUCT && state.ply() < static_cast<std::uint64_t>(config.temperature_plies);
+    const auto action = sample_visits ? m_tree.sample_action(m_rng) : m_tree.best_action();
     state.apply(action);
     if (state.is_terminal())
     {
@@ -240,6 +248,10 @@ void SelfPlayConfig::validate() const
     if (!std::isfinite(full_probability) || full_probability < 0.0F || full_probability > 1.0F || temperature_plies < 0)
     {
         throw std::invalid_argument("full_probability must be in [0, 1] and temperature_plies must be nonnegative");
+    }
+    if (gumbel_actions < 1)
+    {
+        throw std::invalid_argument("gumbel_actions must be positive");
     }
 }
 

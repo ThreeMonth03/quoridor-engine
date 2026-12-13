@@ -42,8 +42,11 @@ def play_pool(pool, size, evaluator, width=8, *, results=False):
     return sizes, finished
 
 
-def test_pool_rejects_bad_buffers_and_can_retry_invalid_submission():
-    config = _core.SelfPlayConfig(size=5, max_plies=2, full_visits=8)
+@pytest.mark.parametrize("root", ["puct", "gumbel"])
+def test_pool_rejects_bad_buffers_and_can_retry_invalid_submission(root):
+    config = _core.SelfPlayConfig(
+        size=5, max_plies=2, full_visits=8, root=root
+    )
     pool = _core.SelfPlayPool(config, games=2, seed=23)
     features, mask = batch_buffers(5, 8, np.uint8)
     with pytest.raises(RuntimeError, match="collect"):
@@ -75,9 +78,10 @@ def test_pool_rejects_bad_buffers_and_can_retry_invalid_submission():
     play_pool(pool, 5, uniform)
 
 
-def test_pool_batches_distinct_leaves_from_one_tree():
+@pytest.mark.parametrize("root", ["puct", "gumbel"])
+def test_pool_batches_distinct_leaves_from_one_tree(root):
     config = _core.SelfPlayConfig(
-        size=5, walls=4, full_visits=12, full_probability=1
+        size=5, walls=4, full_visits=12, full_probability=1, root=root
     )
     pool = _core.SelfPlayPool(config, games=1, seed=23)
     features, mask = batch_buffers(5, 8)
@@ -168,7 +172,8 @@ def test_fast_only_results_are_drained_in_completion_order():
     ]
 
 
-def test_seeded_playout_caps_record_only_full_searches():
+@pytest.mark.parametrize("root", ["puct", "gumbel"])
+def test_seeded_playout_caps_record_only_full_searches(root):
     def run(probability):
         config = _core.SelfPlayConfig(
             size=5,
@@ -179,6 +184,7 @@ def test_seeded_playout_caps_record_only_full_searches():
             fast_visits=3,
             full_probability=probability,
             temperature_plies=0,
+            root=root,
         )
         return play_pool(_core.SelfPlayPool(config, 24, 66), 5, uniform)[1]
 
@@ -196,8 +202,13 @@ def test_seeded_playout_caps_record_only_full_searches():
             np.testing.assert_array_equal(left[field], right[field])
         assert not left["policy"][left["legal_mask"] == 0].any()
         np.testing.assert_allclose(left["policy"].sum(), 1)
-        counts = left["policy"] * 17
-        np.testing.assert_allclose(counts, np.rint(counts), atol=1e-6)
+        if root == "puct":
+            counts = left["policy"] * 17
+            np.testing.assert_allclose(counts, np.rint(counts), atol=1e-6)
+        else:
+            # Every action ends in a draw here, so the target is uniform.
+            legal = left["legal_mask"] != 0
+            np.testing.assert_allclose(left["policy"][legal], 1 / legal.sum())
 
 
 def test_search_supports_visits_and_time_and_snapshots_the_state():

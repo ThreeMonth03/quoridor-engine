@@ -44,10 +44,15 @@ class SelfPlayConfig:
     batch_size: int = 128
     sizes: tuple[int, ...] | None = None
     size_weights: tuple[float, ...] | None = None
+    root: str = "puct"
+    gumbel_actions: int = 16
 
     def __post_init__(self) -> None:
         _positive_ints(
-            games=self.games, pools=self.pools, batch_size=self.batch_size
+            games=self.games,
+            pools=self.pools,
+            batch_size=self.batch_size,
+            gumbel_actions=self.gumbel_actions,
         )
         if self.pools > self.games:
             raise ValueError("pools cannot exceed games")

@@ -2,10 +2,17 @@
 
 #include <quoridor/mcts/mcts.hpp>
 
+#include <cstdint>
 #include <memory>
 
 namespace quoridor::mcts
 {
+
+enum class RootRule : std::uint8_t
+{
+    PUCT,
+    GUMBEL,
+}; /* end enum class RootRule */
 
 struct SelfPlayConfig
 {
@@ -15,6 +22,8 @@ struct SelfPlayConfig
     int fast_visits = 50;
     float full_probability = 0.25F;
     int temperature_plies = 15;
+    RootRule root = RootRule::PUCT;
+    int gumbel_actions = 16;
 
     void validate() const;
 }; /* end struct SelfPlayConfig */
