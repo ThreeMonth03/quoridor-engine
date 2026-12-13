@@ -18,6 +18,8 @@ struct SearchConfig
 {
     float c_puct = 1.5F;
     float fpu_reduction = 0.25F;
+    float c_visit = 50.0F;
+    float c_scale = 1.0F;
 
     void validate() const;
 }; /* end struct SearchConfig */

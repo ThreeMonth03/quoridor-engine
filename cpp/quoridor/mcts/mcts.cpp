@@ -1,6 +1,7 @@
 #include <quoridor/mcts/tree.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -100,7 +101,14 @@ void Tree::reset(const GameState & state, std::mt19937_64 * noise_rng)
     m_nodes.emplace_back();
     m_edges.clear();
     m_noise_rng = noise_rng;
+    m_gumbel.reset();
     m_root_evaluation = state.is_terminal() ? terminal_value(state) : seat_values_type{};
+}
+
+void Tree::reset_gumbel(const GameState & state, std::mt19937_64 & rng, int budget, int action_limit)
+{
+    reset(state, nullptr);
+    m_gumbel.emplace(GumbelRoot{.rng = &rng, .budget = budget, .action_limit = action_limit});
 }
 
 std::span<Tree::Edge> Tree::edges(int node)
@@ -187,7 +195,7 @@ Selection Tree::select(bool revisit_terminal)
         int depth = 0;
         while (m_nodes[node].edge_count != 0)
         {
-            const int index = select_edge(node, state.current_player());
+            const int index = node == 0 && m_gumbel ? select_gumbel_edge(*m_gumbel) : select_edge(node, state.current_player());
             if (index == -1)
             {
                 m_nodes[node].blocked = true;
@@ -212,6 +220,7 @@ Selection Tree::select(bool revisit_terminal)
         {
             backup(node, terminal_value(state), false);
             m_nodes[node].blocked = !revisit_terminal;
+            advance_gumbel_phase();
             return {.leaf = std::nullopt, .depth = depth, .progressed = true};
         }
         open_edges(node, state);
@@ -266,6 +275,157 @@ void Tree::add_noise(std::span<Edge> root_edges)
     }
 }
 
+void Tree::start_gumbel(GumbelRoot & root, std::span<const float> logits, float maximum)
+{
+    const auto children = edges(0);
+    const auto legal_count = static_cast<int>(children.size());
+    root.count = std::min({legal_count, root.action_limit, std::max(1, root.budget)});
+    std::uniform_real_distribution<double> draw;
+    for (int index = 0; index < legal_count; ++index)
+    {
+        // Shifting logits preserves the ranking and keeps the Gumbel term representable.
+        const double logit = std::isfinite(maximum) ? static_cast<double>(logits[children[index].index]) - maximum : 0.0;
+        const double uniform = std::clamp(draw(*root.rng), std::numeric_limits<double>::min(), std::nextafter(1.0, 0.0));
+        root.logits[index] = logit;
+        root.candidates[index] = {.edge = index, .noisy_logit = logit - std::log(-std::log(uniform))};
+    }
+    auto candidates = std::span(root.candidates).first(legal_count);
+    std::ranges::partial_sort(candidates, candidates.begin() + root.count, std::ranges::greater{}, &GumbelCandidate::noisy_logit);
+    schedule_gumbel_phase(root);
+}
+
+void Tree::schedule_gumbel_phase(GumbelRoot & root) const
+{
+    const int remaining = root.budget - visits();
+    const int phases = std::max(1, std::bit_width(static_cast<unsigned>(root.count)) - 1);
+    const int affordable = remaining / root.count;
+    const int rounds = std::min(affordable, std::max(1, affordable / phases));
+    root.visits_per_action += rounds;
+    root.phase_end = visits() + rounds * root.count;
+}
+
+void Tree::advance_gumbel_phase()
+{
+    if (!m_gumbel || pending_visits() != 0 || visits() != m_gumbel->phase_end || visits() == m_gumbel->budget)
+    {
+        return;
+    }
+    auto & root = *m_gumbel;
+    const auto children = edges(0);
+    const auto values = gumbel_values();
+    const auto score = [&](const GumbelCandidate & candidate)
+    {
+        return candidate.noisy_logit + scaled_completed_q(children[candidate.edge], values);
+    };
+    auto candidates = std::span(root.candidates).first(root.count);
+    // Only compare actions with equal completed visits. If a whole round will
+    // not fit, halve again with the same scores until the survivors fit.
+    const int remaining = root.budget - visits();
+    do
+    {
+        root.count /= 2;
+    } while (root.count > remaining);
+    std::ranges::partial_sort(candidates, candidates.begin() + root.count, std::ranges::greater{}, score);
+    schedule_gumbel_phase(root);
+}
+
+int Tree::select_gumbel_edge(const GumbelRoot & root) const
+{
+    const auto children = edges(0);
+    int best = -1;
+    int fewest = root.visits_per_action;
+    for (const auto & candidate : std::span(root.candidates).first(root.count))
+    {
+        const int child_index = children[candidate.edge].child;
+        const auto * child = child_index == -1 ? nullptr : &m_nodes[child_index];
+        const int started = child == nullptr ? 0 : child->visits + child->pending;
+        if (started < fewest && (child == nullptr || !child->blocked))
+        {
+            best = candidate.edge;
+            fewest = started;
+        }
+    }
+    return best;
+}
+
+Tree::GumbelValues Tree::gumbel_values() const
+{
+    const int player = m_state.current_player();
+    const double raw_value = std::clamp(m_root_evaluation[player], -1.0F, 1.0F);
+    int max_visits = 0;
+    double visited_prior = 0.0;
+    double weighted_value = 0.0;
+    for (const auto & edge : edges(0))
+    {
+        const int count = visits(edge);
+        if (count != 0)
+        {
+            max_visits = std::max(max_visits, count);
+            visited_prior += edge.prior;
+            const double value = static_cast<double>(m_nodes[edge.child].value_sum[player]) / count;
+            weighted_value += edge.prior * std::clamp(value, -1.0, 1.0);
+        }
+    }
+    // Appendix D, equation 33: mix the raw value with the prior-weighted
+    // mean of the visited Q values, using the total visits as the weight.
+    const double mean = visited_prior > 0.0 ? weighted_value / visited_prior : std::clamp(root_value()[player], -1.0F, 1.0F);
+    return {
+        .mixed_value = (raw_value + visits() * mean) / (1.0 + visits()),
+        .scale = (static_cast<double>(m_config.c_visit) + max_visits) * m_config.c_scale,
+    };
+}
+
+double Tree::scaled_completed_q(const Edge & edge, GumbelValues values) const
+{
+    const int count = visits(edge);
+    const double value = count == 0 ? values.mixed_value : static_cast<double>(m_nodes[edge.child].value_sum[m_state.current_player()]) / count;
+    return values.scale * std::clamp(value, -1.0, 1.0);
+}
+
+int Tree::best_gumbel_edge(const GumbelRoot & root) const
+{
+    const auto children = edges(0);
+    const auto candidates = std::span(root.candidates).first(root.count);
+    const auto values = gumbel_values();
+    const auto score = [&](const GumbelCandidate & candidate)
+    {
+        return candidate.noisy_logit + scaled_completed_q(children[candidate.edge], values);
+    };
+    return std::ranges::max_element(candidates, std::ranges::less{}, score)->edge;
+}
+
+void Tree::write_gumbel_policy(const GumbelRoot & root, std::span<float> policy) const
+{
+    const auto children = edges(0);
+    if (visits() == 0)
+    {
+        for (const auto & edge : children)
+        {
+            policy[edge.index] = edge.prior;
+        }
+        return;
+    }
+    const auto values = gumbel_values();
+    std::array<double, ActionList::CAPACITY> scores;
+    double maximum = -std::numeric_limits<double>::infinity();
+    for (std::size_t index = 0; index < children.size(); ++index)
+    {
+        scores[index] = root.logits[index] + scaled_completed_q(children[index], values);
+        maximum = std::max(maximum, scores[index]);
+    }
+    double total = 0.0;
+    auto legal_scores = std::span(scores).first(children.size());
+    for (auto & score : legal_scores)
+    {
+        score = std::exp(score - maximum);
+        total += score;
+    }
+    for (std::size_t index = 0; index < children.size(); ++index)
+    {
+        policy[children[index].index] = static_cast<float>(scores[index] / total);
+    }
+}
+
 void Tree::evaluate(int node, const GameState & state, std::span<const float> logits, std::span<const float> probs)
 {
     auto children = edges(node);
@@ -293,8 +453,13 @@ void Tree::evaluate(int node, const GameState & state, std::span<const float> lo
         {
             add_noise(children);
         }
+        if (m_gumbel)
+        {
+            start_gumbel(*m_gumbel, logits, maximum);
+        }
     }
     backup(node, values, true);
+    advance_gumbel_phase();
 }
 
 void Tree::backup(int node, const seat_values_type & values, bool pending)
@@ -334,7 +499,8 @@ int Tree::most_visited(int node) const
 
 Action Tree::best_action() const
 {
-    return nn::index_to_action(m_state, edges(0)[most_visited(0)].index);
+    const int best = m_gumbel ? best_gumbel_edge(*m_gumbel) : most_visited(0);
+    return nn::index_to_action(m_state, edges(0)[best].index);
 }
 
 Action Tree::sample_action(std::mt19937_64 & rng) const
@@ -353,8 +519,13 @@ Action Tree::sample_action(std::mt19937_64 & rng) const
 
 void Tree::write_policy(std::span<float> policy) const
 {
-    const auto total = static_cast<float>(visits());
     std::ranges::fill(policy, 0.0F);
+    if (m_gumbel)
+    {
+        write_gumbel_policy(*m_gumbel, policy);
+        return;
+    }
+    const auto total = static_cast<float>(visits());
     for (const auto & edge : edges(0))
     {
         policy[edge.index] = static_cast<float>(visits(edge)) / total;
@@ -367,7 +538,7 @@ std::vector<Action> Tree::principal_variation() const
     GameState state = m_state;
     for (int node = 0; node != -1;)
     {
-        const int best = most_visited(node);
+        const int best = node == 0 && m_gumbel && m_gumbel->count != 0 ? best_gumbel_edge(*m_gumbel) : most_visited(node);
         if (best == -1)
         {
             break;
@@ -463,6 +634,10 @@ void SearchConfig::validate() const
     if (!std::isfinite(c_puct) || c_puct < 0.0F || !std::isfinite(fpu_reduction) || fpu_reduction < 0.0F)
     {
         throw std::invalid_argument("c_puct and fpu_reduction must be finite and nonnegative");
+    }
+    if (!std::isfinite(c_visit) || c_visit < 0.0F || !std::isfinite(c_scale) || c_scale < 0.0F)
+    {
+        throw std::invalid_argument("c_visit and c_scale must be finite and nonnegative");
     }
 }
 

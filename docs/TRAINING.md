@@ -133,6 +133,23 @@ global replay stream. A change of size starts a new shard. Existing
   time, so host-side inference overhead, not GPU compute, is the
   bottleneck to attack next.
 
+Set `self_play.root` to `"puct"` (the default) or `"gumbel"`. With
+Gumbel, `self_play.gumbel_actions` defaults to 16 and caps the number of
+legal root candidates, also limited by the visit budget for that move.
+Gumbel uses sequential halving for both budgets, with PUCT below the root.
+It selects the move by the final Gumbel score and uses the completed-Q
+improved policy as the training target. `temperature_plies` applies to
+PUCT. Fast searches contribute no training samples with either root rule.
+
+`ab-5x5-gumbel.toml` and `ab-5x5-puct.toml` compare the root rules over
+40 generations with the same seed and 16 full / 4 fast visits. Start
+each in its own run directory.
+
+On the RTX 2060 the Gumbel run's final network beat the PUCT run's final
+network 167-33 in 200 games with paired openings at 200 ms per move for
+both (+282 +/- 65 Elo). With so few visits, visit counts are a poor policy
+target, while the completed-Q target still improves on the prior.
+
 ## Check learning and throughput
 
 Compare the first and last generations in `metrics.csv` for an initial

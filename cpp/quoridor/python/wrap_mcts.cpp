@@ -237,8 +237,12 @@ py::tuple search(const GameState & state, const py::function & evaluator, std::o
     return py::make_tuple(std::move(best), counts, values, format_pv(result.pv, config.size));
 }
 
-mcts::SelfPlayConfig self_play_config(int size, int players, std::optional<int> walls, int max_plies, int full_visits, std::optional<int> fast_visits, float full_probability, int temperature_plies, float c_puct, float fpu_reduction)
+mcts::SelfPlayConfig self_play_config(int size, int players, std::optional<int> walls, int max_plies, int full_visits, std::optional<int> fast_visits, float full_probability, int temperature_plies, float c_puct, float fpu_reduction, const std::string & root, int gumbel_actions)
 {
+    if (root != "puct" && root != "gumbel")
+    {
+        throw py::value_error("root must be puct or gumbel");
+    }
     const mcts::SelfPlayConfig config{
         .game = {.size = size, .players = players, .walls = walls.value_or(players == 4 ? 5 : 10), .max_plies = max_plies},
         .search = {.c_puct = c_puct, .fpu_reduction = fpu_reduction},
@@ -246,6 +250,8 @@ mcts::SelfPlayConfig self_play_config(int size, int players, std::optional<int> 
         .fast_visits = fast_visits.value_or(std::max(1, full_visits / 4)),
         .full_probability = full_probability,
         .temperature_plies = temperature_plies,
+        .root = root == "gumbel" ? mcts::RootRule::GUMBEL : mcts::RootRule::PUCT,
+        .gumbel_actions = gumbel_actions,
     };
     config.validate();
     return config;
@@ -267,7 +273,9 @@ void wrap_mcts(py::module_ & module)
              py::arg("full_probability") = 0.25F,
              py::arg("temperature_plies") = 15,
              py::arg("c_puct") = 1.5F,
-             py::arg("fpu_reduction") = 0.25F);
+             py::arg("fpu_reduction") = 0.25F,
+             py::arg("root") = "puct",
+             py::arg("gumbel_actions") = 16);
     py::class_<mcts::SelfPlayPool>(module, "SelfPlayPool", "Play independent games using batches supplied by an evaluator.")
         .def(py::init([](const mcts::SelfPlayConfig & config, int games, std::uint64_t seed)
                       {
