@@ -44,6 +44,54 @@ python -m quoridor.nn.train --config quoridor/nn/configs/tiny.toml \
 `--generations` sets the total generation count. When resuming, the trainer
 checks the remaining run settings against the checkpoint.
 
+Use `--init` to start in a new directory with the model weights from a
+checkpoint. Match the source model's `blocks` and `channels`. The destination
+can use different board sizes, training settings and seed. It starts at
+generation zero with an empty replay buffer and fresh optimizer, AMP scaler
+and RNG state. Choose either `--init` or `--resume`.
+
+```sh
+python -m quoridor.nn.train --config runs/9x9.toml \
+    --run runs/9x9 --init runs/5x5/ckpt-0300.pt
+```
+
+## Mix board sizes
+
+Use `size` with scalar `walls` and `max_plies` for a single board size. To mix
+sizes, use `sizes` in the `[self_play]` table. List distinct sizes from 3 to 9
+and give each size a finite, positive game weight. Weights are relative and
+default to equal shares.
+
+```toml
+[self_play]
+sizes = [5, 7, 9]
+size_weights = [0.2, 0.3, 0.5]
+walls = [4, 8, 10]
+max_plies = [96, 112, 144]
+```
+
+The optional `walls` and `max_plies` lists follow the order of `sizes`. For
+each size, the wall default is `max(1, round(standard_walls * size / 9))`,
+where `standard_walls` is 10 per player in two-player games and 5 per player
+in four-player games. The default ply limit is `16 * size`. Set a ply limit
+to zero to allow an unlimited game.
+
+`games` is the generation total. Each size gets its share rounded down,
+then spare games go to the largest fractional shares in listed order for
+ties. A size can receive zero games when the generation is small. Each
+active size uses up to `pools` native pools, capped by its assigned games.
+Each pool supplies one board size per evaluator call.
+
+Use the small `curriculum-smoke.toml` config to check 5x5, 7x7 and 9x9 on a
+CUDA training host with the shared GPU lease.
+
+```sh
+python -m quoridor.nn.train --run runs/curriculum-smoke --device cuda \
+    --config quoridor/nn/configs/curriculum-smoke.toml
+python -m quoridor.nn.train --run runs/curriculum-smoke --device cuda \
+    --config quoridor/nn/configs/curriculum-smoke.toml --resume --generations 4
+```
+
 ## Model and budgets
 
 The model follows [the NN encoding](NN.md). A residual trunk feeds three
@@ -53,12 +101,20 @@ policy cross-entropy, outcome cross-entropy and AdamW weight decay. CUDA
 uses channels-last convolutions, FP16 autocast and gradient scaling. The
 trainer computes the loss and the evaluator returns probabilities in FP32.
 
-`training.replay_samples` sets the sliding window in positions. The sampler
-draws uniformly with replacement and independently reflects half the rows
-using the canonical left-right transformation. `training.train_to_sample`
-is the number of replay examples consumed per new position, counting
-repeated draws. The trainer carries any fraction of a batch across
-generations.
+`training.replay_samples` sets a single sliding window in positions across
+all sizes. For each batch the sampler chooses a size with probability equal
+to its fraction of positions in the active window. It draws uniformly with
+replacement within that size and independently reflects each row with
+probability one half using the canonical left-right transformation.
+`training.train_to_sample` is the number of replay examples consumed per new
+position, counting repeated draws. The trainer carries any fraction of a
+batch across generations.
+
+Each replay shard contains consecutive samples of one board size with the
+same arrays as before. The filenames are `<start>-<stop>-s<size>.npz`, where
+`start` and `stop` are zero-padded offsets for the half-open range in the
+global replay stream. A change of size starts a new shard. Existing
+`<start>-<stop>.npz` shards remain readable when resuming older runs.
 
 - `tiny.toml` uses a 3x3 board, one wall per player, 2 blocks and 32 channels.
   Two pools play 32 games per generation with 16 visits per move. Every move
@@ -86,8 +142,13 @@ policy entropy, value accuracy, full-search positions and completed games
 per second, and the number of evaluated leaves per second. Average game
 length counts all plies in completed games. Draw rate is the fraction of
 completed games that ended in a draw. Both include fast-search moves and
-games that contribute no training samples. Resuming preserves prior rows,
-which may have blank game metrics.
+games that contribute no training samples. For each configured size, the
+CSV appends `games_5x5`, `average_game_length_5x5` and
+`positions_per_second_5x5` for a 5x5 board, with the corresponding suffix for
+other sizes. Per-size positions per second divides the number of full-search
+positions from that size by the entire generation's self-play time.
+Resuming preserves prior rows, which may have blank metrics in newly added
+columns.
 
 Sample GPU utilization and memory use during training from a second terminal.
 
@@ -101,10 +162,11 @@ Compare utilization with `evaluator_seconds`, `pool_wait_seconds` and
 wait measures time the evaluation thread spent waiting for the next native
 batch. Both can be compared with the generation's `self_play_seconds`.
 
-After training finishes, compare the tiny checkpoint with uniform-prior
-MCTS. Each opening is played twice with the network taking each seat once.
+After training, compare a single-size checkpoint with uniform-prior MCTS.
+Each opening is played twice with the network taking each seat once.
 Both sides use the same visit budget and the uniform side uses a neutral
-value. The score awards half a point per draw.
+value. The score awards half a point per draw. For a curriculum checkpoint,
+use the QTP engine and select the board size in the arena configuration.
 
 ```sh
 python -m quoridor.nn.evaluate --checkpoint runs/tiny-gpu/ckpt-0008.pt \

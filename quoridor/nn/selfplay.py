@@ -3,6 +3,7 @@
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from fractions import Fraction
 from time import perf_counter
 from typing import Self
 
@@ -79,13 +80,14 @@ class Evaluator:
 class _Pool:
     def __init__(
         self,
-        config: SelfPlayConfig,
         native: _core.SelfPlayConfig,
+        size: int,
+        width: int,
         games: int,
         seed: int,
     ) -> None:
         self.pool = _core.SelfPlayPool(native, games=games, seed=seed)
-        width, size = config.batch_size, config.size
+        self.size = size
         self.features = np.empty((width, 16, size, size), dtype=np.float32)
         self.legal_mask = np.empty(
             (width, 3 * size * size + 1), dtype=np.uint8
@@ -101,6 +103,15 @@ class _Pool:
 
 
 @dataclass
+class SizeStats:
+    """Count completed games, plies, and training positions at one size."""
+
+    games: int = 0
+    plies: int = 0
+    positions: int = 0
+
+
+@dataclass
 class SelfPlayResult:
     """Report a generation's training targets and throughput counters."""
 
@@ -113,6 +124,37 @@ class SelfPlayResult:
     elapsed: float = 0.0
     evaluator_seconds: float = 0.0
     pool_wait_seconds: float = 0.0
+    by_size: dict[int, SizeStats] = field(default_factory=dict)
+
+    def record(self, size: int, games: list[dict]) -> None:
+        """Count all finished games, including those without samples."""
+        stats = self.by_size[size]
+        stats.games += len(games)
+        self.games += len(games)
+        for game in games:
+            samples, plies = game["samples"], game["plies"]
+            self.samples.extend(samples)
+            self.plies += plies
+            self.draws += game["winner"] is None
+            stats.plies += plies
+            stats.positions += len(samples)
+
+
+def _game_counts(config: SelfPlayConfig) -> list[int]:
+    weights = config.size_weights or (1,) * len(config.board_sizes)
+    shares = [Fraction(str(weight)) for weight in weights]
+    total = sum(shares)
+    quotas = [config.games * share / total for share in shares]
+    counts = [int(quota) for quota in quotas]
+    # Give spare games to the largest remainders, with stable ties.
+    order = sorted(
+        range(len(counts)),
+        key=lambda index: quotas[index] - counts[index],
+        reverse=True,
+    )
+    for index in order[: config.games - sum(counts)]:
+        counts[index] += 1
+    return counts
 
 
 def self_play(
@@ -120,26 +162,36 @@ def self_play(
 ) -> SelfPlayResult:
     """Overlap native tree work with evaluation in a stable pool order."""
     started = perf_counter()
-    result = SelfPlayResult()
-    games, extra = divmod(config.games, config.pools)
-    native = config.native()
-    with ThreadPoolExecutor(max_workers=config.pools) as workers:
+    sizes = config.board_sizes
+    result = SelfPlayResult(by_size={size: SizeStats() for size in sizes})
+    counts = _game_counts(config)
+    pool_counts = [min(config.pools, games) for games in counts]
+    with ThreadPoolExecutor(max_workers=sum(pool_counts)) as workers:
         pending = deque()
-        for index in range(config.pools):
-            seed = int(rng.integers(0, 2**64, dtype=np.uint64))
-            pool = _Pool(config, native, games + (index < extra), seed)
-            pending.append((pool, workers.submit(pool.advance)))
+        for board, (size, games, pools) in enumerate(
+            zip(sizes, counts, pool_counts, strict=True)
+        ):
+            if not pools:
+                continue
+            native = config.native(board)
+            base, extra = divmod(games, pools)
+            for index in range(pools):
+                seed = int(rng.integers(0, 2**64, dtype=np.uint64))
+                pool = _Pool(
+                    native,
+                    size,
+                    config.batch_size,
+                    base + (index < extra),
+                    seed,
+                )
+                pending.append((pool, workers.submit(pool.advance)))
 
         while pending:
             pool, future = pending.popleft()
             wait_started = perf_counter()
             count, games_finished = future.result()
             result.pool_wait_seconds += perf_counter() - wait_started
-            result.games += len(games_finished)
-            for game in games_finished:
-                result.samples.extend(game["samples"])
-                result.plies += game["plies"]
-                result.draws += game["winner"] is None
+            result.record(pool.size, games_finished)
             if count:
                 evaluation_started = perf_counter()
                 prediction = evaluate(
