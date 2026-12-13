@@ -1,6 +1,8 @@
 """Store self-play examples in bounded, append-only replay shards."""
 
+from collections import defaultdict
 from dataclasses import dataclass
+from itertools import groupby, islice
 from pathlib import Path
 from typing import Self
 
@@ -9,6 +11,10 @@ import numpy as np
 from quoridor import _core
 
 FIELDS = ("features", "legal_mask", "policy", "value_category", "players")
+
+
+def _board_size(sample: dict) -> int:
+    return sample["features"].shape[-1]
 
 
 def mirror_rows(batch: dict[str, np.ndarray], rows: np.ndarray) -> None:
@@ -32,15 +38,20 @@ class Shard:
     start: int
     stop: int
     path: Path
+    size: int | None = None
 
     @classmethod
     def open(cls, path: Path) -> Self:
-        start, stop = map(int, path.stem.split("-"))
-        return cls(start, stop, path)
+        start, stop, *suffix = path.stem.split("-", maxsplit=2)
+        size = int(suffix[0].removeprefix("s")) if suffix else None
+        return cls(int(start), int(stop), path, size)
+
+
+type SizeWindow = tuple[list[Shard], np.ndarray]
 
 
 class ReplayBuffer:
-    """Sample uniformly from the most recent positions across shards."""
+    """Keep the most recent positions and draw batches of a single size."""
 
     def __init__(
         self, directory: Path, window: int, shard_size: int, cursor: int = 0
@@ -56,6 +67,7 @@ class ReplayBuffer:
             key=lambda shard: shard.start,
         )
         self.cache: dict[Path, dict[str, np.ndarray]] = {}
+        self._size_windows: list[SizeWindow] = []
         self._check_coverage()
         for shard in shards:
             if shard.start >= cursor or shard.stop <= self.first:
@@ -82,20 +94,25 @@ class ReplayBuffer:
 
     def append(self, samples: list[dict]) -> None:
         """Publish new samples without deleting the previous replay window."""
-        for offset in range(0, len(samples), self.shard_size):
-            chunk = samples[offset : offset + self.shard_size]
-            arrays = {
-                name: np.stack([sample[name] for sample in chunk])
-                for name in FIELDS
-            }
-            stop = self.cursor + len(chunk)
-            path = self.directory / f"{self.cursor:012d}-{stop:012d}.npz"
-            temporary = path.with_suffix(".tmp")
-            with temporary.open("wb") as destination:
-                np.savez(destination, **arrays)
-            temporary.replace(path)
-            self.shards.append(Shard(self.cursor, stop, path))
-            self.cursor = stop
+        self._size_windows.clear()
+        for size, group in groupby(samples, key=_board_size):
+            while chunk := list(islice(group, self.shard_size)):
+                self._append_shard(size, chunk)
+
+    def _append_shard(self, size: int, samples: list[dict]) -> None:
+        arrays = {
+            name: np.stack([sample[name] for sample in samples])
+            for name in FIELDS
+        }
+        stop = self.cursor + len(samples)
+        name = f"{self.cursor:012d}-{stop:012d}-s{size}.npz"
+        path = self.directory / name
+        temporary = path.with_suffix(".tmp")
+        with temporary.open("wb") as destination:
+            np.savez(destination, **arrays)
+        temporary.replace(path)
+        self.shards.append(Shard(self.cursor, stop, path, size))
+        self.cursor = stop
 
     def _load(self, shard: Shard) -> dict[str, np.ndarray]:
         if shard.path not in self.cache:
@@ -105,23 +122,61 @@ class ReplayBuffer:
                 }
         return self.cache[shard.path]
 
+    def _index_window(self) -> list[SizeWindow]:
+        by_size: dict[int, list[Shard]] = defaultdict(list)
+        for shard in self.shards:
+            if shard.stop > self.first:
+                size = shard.size
+                if size is None:
+                    size = _board_size(self._load(shard))
+                by_size[size].append(shard)
+        return [
+            (
+                shards,
+                np.cumsum(
+                    [
+                        shard.stop - max(shard.start, self.first)
+                        for shard in shards
+                    ]
+                ),
+            )
+            for shards in by_size.values()
+        ]
+
+    def _choose_window(self, rng: np.random.Generator) -> SizeWindow:
+        if self.cursor == self.first:
+            raise ValueError("cannot sample empty replay")
+        if not self._size_windows:
+            self._size_windows = self._index_window()
+        if len(self._size_windows) == 1:
+            return self._size_windows[0]
+        # Each position in the active window contributes one ticket.
+        index = rng.integers(self.cursor - self.first)
+        for shards, stops in self._size_windows:
+            if index < stops[-1]:
+                return shards, stops
+            index -= stops[-1]
+        raise AssertionError("replay size counts do not cover the window")
+
     def sample(
         self, batch_size: int, rng: np.random.Generator
     ) -> dict[str, np.ndarray]:
-        """Draw with replacement and independently mirror half the rows."""
-        indices = rng.integers(self.first, self.cursor, size=batch_size)
-        stops = [shard.stop for shard in self.shards]
+        """Choose a size by sample count, then draw and mirror its rows."""
+        shards, stops = self._choose_window(rng)
+        indices = rng.integers(stops[-1], size=batch_size)
         shard_ids = np.searchsorted(stops, indices, side="right")
         selected = np.unique(shard_ids)
-        example = self._load(self.shards[selected[0]])
+        example = self._load(shards[selected[0]])
         batch = {
             name: np.empty((batch_size, *array.shape[1:]), dtype=array.dtype)
             for name, array in example.items()
         }
         for shard_id in selected:
             rows = shard_ids == shard_id
-            shard = self.shards[shard_id]
-            local = indices[rows] - shard.start
+            shard = shards[shard_id]
+            previous_stop = stops[shard_id - 1] if shard_id else 0
+            offset = max(self.first - shard.start, 0)
+            local = indices[rows] - previous_stop + offset
             for name, array in self._load(shard).items():
                 batch[name][rows] = array[local]
         mirror_rows(batch, rng.random(batch_size) < 0.5)

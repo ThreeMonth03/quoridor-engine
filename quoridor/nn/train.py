@@ -46,6 +46,11 @@ CSV_FIELDS = (
     "average_game_length",
     "draw_rate",
 )
+SIZE_FIELDS = ("games", "average_game_length", "positions_per_second")
+
+
+def _size_fields(size: int) -> tuple[str, ...]:
+    return tuple(f"{name}_{size}x{size}" for name in SIZE_FIELDS)
 
 
 @contextmanager
@@ -76,10 +81,12 @@ def _read_history(path: Path, generation: int) -> list[dict]:
     return history
 
 
-def _write_history(path: Path, history: list[dict]) -> None:
+def _write_history(
+    path: Path, history: list[dict], fields: tuple[str, ...]
+) -> None:
     temporary = path.with_suffix(".tmp")
     with temporary.open("w", newline="") as destination:
-        writer = csv.DictWriter(destination, CSV_FIELDS, lineterminator="\n")
+        writer = csv.DictWriter(destination, fields, lineterminator="\n")
         writer.writeheader()
         writer.writerows(history)
     temporary.replace(path)
@@ -89,7 +96,12 @@ class Trainer:
     """Manage model updates, replay, and committed generation boundaries."""
 
     def __init__(
-        self, config: RunConfig, directory: Path, checkpoint: dict | None
+        self,
+        config: RunConfig,
+        directory: Path,
+        checkpoint: dict | None,
+        *,
+        initial_model: dict | None = None,
     ) -> None:
         self.config = config
         self.directory = directory
@@ -104,9 +116,20 @@ class Trainer:
         self.identity = asdict(config)
         del self.identity["generations"]
         self.identity["device"] = self.device.type
+        if config.self_play.sizes is None:
+            # Keep the identity of existing single-size checkpoints.
+            del self.identity["self_play"]["sizes"]
+            del self.identity["self_play"]["size_weights"]
         self.model = Network(**asdict(config.model)).to(self.device)
         if self.use_amp:
             self.model.to(memory_format=torch.channels_last)
+        if initial_model is not None:
+            try:
+                self.model.load_state_dict(initial_model)
+            except RuntimeError as error:
+                raise ValueError(
+                    f"--init model does not match: {error}"
+                ) from error
         settings = config.training
         self.optimizer = torch.optim.AdamW(
             self.model.parameters(),
@@ -121,6 +144,11 @@ class Trainer:
             self._restore(checkpoint)
             cursor = checkpoint["replay_cursor"]
         self.metrics = directory / "metrics.csv"
+        self.metric_fields = CSV_FIELDS + tuple(
+            name
+            for size in config.self_play.board_sizes
+            for name in _size_fields(size)
+        )
         self.history = _read_history(self.metrics, self.generation)
         self.replay = ReplayBuffer(
             directory / "replay",
@@ -128,7 +156,7 @@ class Trainer:
             settings.shard_size,
             cursor,
         )
-        _write_history(self.metrics, self.history)
+        _write_history(self.metrics, self.history, self.metric_fields)
         if checkpoint is None:
             self._save()
 
@@ -237,8 +265,15 @@ class Trainer:
             "draw_rate": result.draws / result.games,
             **losses,
         }
+        for size, stats in result.by_size.items():
+            values = (
+                stats.games,
+                stats.plies / stats.games if stats.games else 0.0,
+                stats.positions / result.elapsed,
+            )
+            row.update(zip(_size_fields(size), values, strict=True))
         self.history.append(row)
-        _write_history(self.metrics, self.history)
+        _write_history(self.metrics, self.history, self.metric_fields)
         self._save()
         self.replay.prune()
         return row
@@ -252,13 +287,31 @@ def _latest_checkpoint(directory: Path) -> dict:
     return torch.load(latest, map_location="cpu", weights_only=True)
 
 
-def run(config: RunConfig, directory: Path, *, resume: bool = False) -> None:
+def run(
+    config: RunConfig,
+    directory: Path,
+    *,
+    resume: bool = False,
+    init: Path | None = None,
+) -> None:
     """Run self-play and training in the given directory."""
+    if resume and init is not None:
+        raise ValueError("--resume and --init are mutually exclusive")
     with _lock_run(directory):
         if not resume and any(directory.iterdir()):
             raise ValueError(f"run directory is not empty: {directory}")
         checkpoint = _latest_checkpoint(directory) if resume else None
-        trainer = Trainer(config, directory, checkpoint)
+        initial_model = None
+        if init is not None:
+            source = torch.load(init, map_location="cpu", weights_only=True)
+            if not isinstance(source, dict) or not isinstance(
+                source.get("model"), dict
+            ):
+                raise ValueError("--init checkpoint has no model state")
+            initial_model = source["model"]
+        trainer = Trainer(
+            config, directory, checkpoint, initial_model=initial_model
+        )
         while trainer.generation < config.generations:
             row = trainer.generation_step()
             loss = f"{row['loss']:.4f}" if "loss" in row else "n/a"
@@ -277,7 +330,9 @@ def main() -> None:
     parser.add_argument("--run", required=True, type=Path)
     parser.add_argument("--device", choices=("auto", "cpu", "cuda"))
     parser.add_argument("--generations", type=int)
-    parser.add_argument("--resume", action="store_true")
+    start = parser.add_mutually_exclusive_group()
+    start.add_argument("--resume", action="store_true")
+    start.add_argument("--init", type=Path, metavar="CHECKPOINT")
     args = parser.parse_args()
     overrides = {
         name: getattr(args, name)
@@ -286,7 +341,7 @@ def main() -> None:
     }
     try:
         config = replace(load_config(args.config), **overrides)
-        run(config, args.run, resume=args.resume)
+        run(config, args.run, resume=args.resume, init=args.init)
     except (TypeError, ValueError, OSError) as error:
         parser.error(str(error))
 

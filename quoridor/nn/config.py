@@ -29,10 +29,10 @@ class ModelConfig:
 class SelfPlayConfig:
     """Set game and search rules plus the number and width of pools."""
 
-    size: int = 3
+    size: int | None = None
     players: int = 2
-    walls: int | None = None
-    max_plies: int = 48
+    walls: int | tuple[int, ...] | None = None
+    max_plies: int | tuple[int, ...] | None = None
     full_visits: int = 16
     fast_visits: int | None = None
     full_probability: float = 1.0
@@ -42,6 +42,8 @@ class SelfPlayConfig:
     games: int = 32
     pools: int = 2
     batch_size: int = 128
+    sizes: tuple[int, ...] | None = None
+    size_weights: tuple[float, ...] | None = None
 
     def __post_init__(self) -> None:
         _positive_ints(
@@ -49,13 +51,78 @@ class SelfPlayConfig:
         )
         if self.pools > self.games:
             raise ValueError("pools cannot exceed games")
-        self.native()
+        if self.sizes is None:
+            if self.size_weights is not None:
+                raise ValueError("size_weights requires sizes")
+            if self.size is None:
+                object.__setattr__(self, "size", 3)
+            if self.max_plies is None:
+                object.__setattr__(self, "max_plies", 48)
+        else:
+            self._validate_sizes()
+        for index in range(len(self.board_sizes)):
+            self.native(index)
 
-    def native(self) -> _core.SelfPlayConfig:
-        """Pass game and search settings to the native pool unchanged."""
+    def _validate_sizes(self) -> None:
+        if self.size is not None:
+            raise ValueError("set size or sizes, not both")
+        if not isinstance(self.sizes, (list, tuple)) or not self.sizes:
+            raise ValueError("sizes must be a nonempty list")
+        if any(
+            type(size) is not int or not 3 <= size <= 9 for size in self.sizes
+        ):
+            raise ValueError("sizes must be integers between 3 and 9")
+        if len(set(self.sizes)) != len(self.sizes):
+            raise ValueError("sizes must be distinct")
+        object.__setattr__(self, "sizes", tuple(self.sizes))
+        for name in ("size_weights", "walls", "max_plies"):
+            self._validate_per_size(name)
+
+    def _validate_per_size(self, name: str) -> None:
+        values = getattr(self, name)
+        if values is None:
+            return
+        if not isinstance(values, (list, tuple)) or len(values) != len(
+            self.sizes
+        ):
+            raise ValueError(f"{name} must have one entry per size")
+        if name == "size_weights":
+            if any(
+                type(value) not in (int, float)
+                or value <= 0
+                or (type(value) is float and not math.isfinite(value))
+                for value in values
+            ):
+                raise ValueError("size_weights must be finite and positive")
+        elif any(type(value) is not int for value in values):
+            raise ValueError(f"{name} entries must be integers")
+        object.__setattr__(self, name, tuple(values))
+
+    @property
+    def board_sizes(self) -> tuple[int, ...]:
+        """List board sizes in configuration order."""
+        if self.sizes is not None:
+            return self.sizes
+        assert self.size is not None
+        return (self.size,)
+
+    def native(self, index: int = 0) -> _core.SelfPlayConfig:
+        """Pass the selected board and shared search settings to a pool."""
         fields = asdict(self)
-        for name in ("games", "pools", "batch_size"):
+        for name in ("games", "pools", "batch_size", "sizes", "size_weights"):
             del fields[name]
+        if self.sizes is not None:
+            size = self.sizes[index]
+            standard_walls = 5 if self.players == 4 else 10
+            fields.update(
+                size=size,
+                walls=max(1, round(standard_walls * size / 9))
+                if self.walls is None
+                else self.walls[index],
+                max_plies=16 * size
+                if self.max_plies is None
+                else self.max_plies[index],
+            )
         return _core.SelfPlayConfig(**fields)
 
 
