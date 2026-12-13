@@ -26,9 +26,9 @@
                     <h2 id="board-title">Board</h2>
                     <p id="board-spec"></p>
                 </div>
-                <label class="paths-toggle">
-                    <input type="checkbox" id="show-paths">
-                    Shortest paths
+                <label class="best-move-toggle">
+                    <input type="checkbox" id="show-best-move">
+                    Best move
                 </label>
             </header>
             <div class="board-stage">
@@ -64,6 +64,15 @@
                     <h2 id="players-title">Players</h2>
                 </header>
                 <ul id="seats"></ul>
+            </section>
+            <section class="panel probability-panel" aria-labelledby="probability-title">
+                <header class="panel-heading">
+                    <h2 id="probability-title">Win probability</h2>
+                </header>
+                <svg id="probability-chart" role="group" aria-label="Win probability by ply"
+                    viewBox="0 0 308 130" hidden></svg>
+                <ul id="probability-legend" aria-label="Chart legend" hidden></ul>
+                <p id="probability-detail"></p>
             </section>
             <section class="panel analysis-panel" id="analysis-panel"
                 aria-labelledby="analysis-title" hidden>
