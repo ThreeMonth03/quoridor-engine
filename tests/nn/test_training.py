@@ -221,12 +221,20 @@ batch_size = 8
 replay_samples = 15
 shard_size = 5
 train_to_sample = 3.5
+[inference]
+compile = true
+batch_buckets = [1, 4, 8]
 """,
         encoding="ascii",
     )
     continuous, split = tmp_path / "continuous", tmp_path / "split"
     train(config, continuous)
     train(config, split, "--generations", "1")
+    if len(games_by_size) == 1:
+        path = split / "ckpt-0001.pt"
+        legacy = checkpoint(path)
+        del legacy["config"]["inference"]
+        torch.save(legacy, path)
     metrics = split / "metrics.csv"
     initial_row = list(csv.DictReader(metrics.read_text().splitlines()))[0]
     with metrics.open("a") as log:
@@ -276,7 +284,7 @@ train_to_sample = 3.5
 def test_legacy_checkpoint_loads_for_evaluation_and_resume(tmp_path):
     config = importlib.import_module("quoridor.nn.config")
     train_module = importlib.import_module("quoridor.nn.train")
-    evaluator = importlib.import_module("quoridor.nn.selfplay").Evaluator
+    evaluator = importlib.import_module("quoridor.nn.inference").Evaluator
     settings = config.RunConfig(
         seed=38,
         device="cpu",

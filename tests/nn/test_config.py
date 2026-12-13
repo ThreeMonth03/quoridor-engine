@@ -94,3 +94,52 @@ def test_single_size_settings_keep_existing_values():
         2,
         2048,
     )
+
+
+def test_inference_toml_uses_configured_or_default_buckets(tmp_path):
+    path = tmp_path / "inference.toml"
+    path.write_text("[self_play]\nbatch_size = 17\n", encoding="ascii")
+    defaults = config.load_config(path).inference
+    assert not defaults.compile
+    assert defaults.batch_buckets == (1, 8, 17)
+
+
+def test_default_buckets_step_by_128_up_to_a_large_batch(tmp_path):
+    path = tmp_path / "inference.toml"
+    path.write_text("[self_play]\nbatch_size = 640\n", encoding="ascii")
+    settings = config.load_config(path).inference
+    assert settings.batch_buckets == (1, 8, 32, 64, 128, 256, 384, 512, 640)
+
+    path.write_text(
+        """[self_play]
+batch_size = 2048
+[inference]
+compile = true
+batch_buckets = [64, 256, 1024, 2048]
+""",
+        encoding="ascii",
+    )
+    settings = config.load_config(path).inference
+    assert settings.compile
+    assert settings.batch_buckets == (64, 256, 1024, 2048)
+
+
+@pytest.mark.parametrize(
+    ("fields", "error"),
+    [
+        ("compile = 1", "boolean"),
+        ('batch_buckets = "128"', "nonempty"),
+        ("batch_buckets = []", "nonempty"),
+        ("batch_buckets = [0, 128]", "positive integers"),
+        ("batch_buckets = [true, 128]", "positive integers"),
+        ("batch_buckets = [128, 128]", "strictly increasing"),
+        ("batch_buckets = [128, 8]", "strictly increasing"),
+        ("batch_buckets = [8, 64]", "must equal batch_size"),
+        ("batch_buckets = [8, 256]", "must equal batch_size"),
+    ],
+)
+def test_rejects_invalid_inference_toml(tmp_path, fields, error):
+    path = tmp_path / "inference.toml"
+    path.write_text(f"[inference]\n{fields}\n", encoding="ascii")
+    with pytest.raises(ValueError, match=error):
+        config.load_config(path)

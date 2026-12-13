@@ -5,76 +5,12 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from fractions import Fraction
 from time import perf_counter
-from typing import Self
 
 import numpy as np
-import torch
-from torch import Tensor
 
 from quoridor import _core
-from quoridor.nn.config import ModelConfig, SelfPlayConfig
-from quoridor.nn.model import Network
-
-type Evaluation = tuple[np.ndarray, np.ndarray]
-
-
-def resolve_device(requested: str) -> torch.device:
-    """Select CPU or CUDA and check explicit CUDA requests."""
-    if requested == "auto":
-        requested = "cuda" if torch.cuda.is_available() else "cpu"
-    if requested == "cuda" and not torch.cuda.is_available():
-        raise ValueError("CUDA was requested but is unavailable")
-    return torch.device(requested)
-
-
-def feature_tensor(features: np.ndarray, device: torch.device) -> Tensor:
-    """Transfer native features to the layout used for convolutions."""
-    layout = (
-        torch.channels_last
-        if device.type == "cuda"
-        else torch.contiguous_format
-    )
-    return torch.from_numpy(features).to(device=device, memory_format=layout)
-
-
-class Evaluator:
-    """Adapt a PyTorch model to the native search evaluator contract."""
-
-    def __init__(self, model: Network, device: torch.device) -> None:
-        self.model = model.eval()
-        self.device = device
-
-    @classmethod
-    def from_checkpoint(cls, checkpoint: dict, device: torch.device) -> Self:
-        """Restore the trained weights and the configured CPU thread count."""
-        settings = checkpoint["config"]
-        torch.set_num_threads(settings["cpu_threads"])
-        model = Network(**ModelConfig(**settings["model"]).network_options())
-        model.load_state_dict(checkpoint["model"])
-        layout = (
-            torch.channels_last
-            if device.type == "cuda"
-            else torch.contiguous_format
-        )
-        model.to(device=device, memory_format=layout)
-        return cls(model, device)
-
-    @torch.inference_mode()
-    def __call__(
-        self, features: np.ndarray, legal_mask: np.ndarray
-    ) -> Evaluation:
-        # Native search uses legal_mask to normalize the policy logits.
-        inputs = feature_tensor(features, self.device)
-        with torch.autocast(
-            self.device.type,
-            dtype=torch.float16,
-            enabled=self.device.type == "cuda",
-        ):
-            policy, value = self.model(inputs)
-        return (
-            policy.float().contiguous().cpu().numpy(),
-            value.float().softmax(dim=1).contiguous().cpu().numpy(),
-        )
+from quoridor.nn.config import SelfPlayConfig
+from quoridor.nn.inference import Evaluate, Evaluation
 
 
 class _Pool:
@@ -158,7 +94,7 @@ def _game_counts(config: SelfPlayConfig) -> list[int]:
 
 
 def self_play(
-    config: SelfPlayConfig, evaluate: Evaluator, rng: np.random.Generator
+    config: SelfPlayConfig, evaluate: Evaluate, rng: np.random.Generator
 ) -> SelfPlayResult:
     """Overlap native tree work with evaluation in a stable pool order."""
     started = perf_counter()

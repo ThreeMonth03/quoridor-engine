@@ -12,7 +12,12 @@ from threading import Condition, Thread
 import torch
 
 from quoridor import _core
-from quoridor.nn.selfplay import Evaluator, resolve_device
+from quoridor.nn.inference import (
+    SEARCH_BATCH_SIZE,
+    SEARCH_INFERENCE,
+    Evaluator,
+    resolve_device,
+)
 
 DEFAULT_SIMULATIONS = 800
 MAX_INT = 2**31 - 1
@@ -356,6 +361,7 @@ class _Session:
                 else self.simulations,
                 time_ms=limits.get("movetime"),
                 depth=limits.get("depth"),
+                batch_size=SEARCH_BATCH_SIZE,
                 stop=stop,
                 on_progress=progress,
             )
@@ -376,7 +382,9 @@ def main() -> None:
         checkpoint = torch.load(
             args.checkpoint, map_location="cpu", weights_only=True
         )
-        evaluate = Evaluator.from_checkpoint(checkpoint, device)
+        evaluate = Evaluator.from_checkpoint(
+            checkpoint, device, SEARCH_INFERENCE
+        )
     except (
         OSError,
         ValueError,
