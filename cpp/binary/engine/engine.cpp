@@ -5,7 +5,7 @@
 
 int main()
 {
-    quoridor::QtpSession session(std::cout);
+    quoridor::QtpSession session(std::cout, std::thread::hardware_concurrency(), 256);
     std::thread reader(
         [&session]
         {

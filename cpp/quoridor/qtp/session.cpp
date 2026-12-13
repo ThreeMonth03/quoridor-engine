@@ -123,9 +123,13 @@ void append_notation(std::string & record, std::string_view notation)
 
 } /* end namespace detail */
 
-QtpSession::QtpSession(std::ostream & output)
+QtpSession::QtpSession(std::ostream & output, unsigned max_threads, std::size_t default_hash_mb)
     : m_output(output)
     , m_state(GameState::initial(GameConfig{}))
+    , m_max_threads(std::clamp(max_threads, 1U, SEARCH_MAX_THREADS))
+    , m_threads(std::min(8U, m_max_threads))
+    , m_default_hash_mb(std::clamp<std::size_t>(default_hash_mb, 1, MAX_HASH_MB))
+    , m_hash_mb(m_default_hash_mb)
 {
 }
 
@@ -330,8 +334,9 @@ void QtpSession::handshake()
     write_line("option name player type combo default search var search var greedy var random");
     write_line("option name seed type spin default " + std::to_string(DEFAULT_SEED) +
                " min 0 max " + std::to_string(MAX_SEED));
-    write_line("option name threads type spin default 1 min 1 max 1");
-    write_line("option name hash type spin default " + std::to_string(DEFAULT_HASH_MB) +
+    write_line("option name threads type spin default " + std::to_string(std::min(8U, m_max_threads)) +
+               " min 1 max " + std::to_string(m_max_threads));
+    write_line("option name hash type spin default " + std::to_string(m_default_hash_mb) +
                " min 1 max " + std::to_string(MAX_HASH_MB));
 }
 
@@ -404,7 +409,7 @@ void QtpSession::set_option(arguments_type arguments)
     }
     else if (name == "threads")
     {
-        detail::parse_number(value, name, 1, 1);
+        m_threads = detail::parse_number(value, name, 1U, m_max_threads);
     }
     else if (name == "hash")
     {
@@ -599,7 +604,7 @@ void QtpSession::show()
 
 Action QtpSession::go(arguments_type arguments, const std::atomic_bool & stop)
 {
-    SearchLimits limits;
+    SearchLimits limits{.threads = m_threads};
     std::vector<std::string_view> keys;
     for (const auto argument : arguments)
     {

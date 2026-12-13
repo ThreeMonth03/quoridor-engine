@@ -121,6 +121,19 @@ TEST(Search, ScoresThePlyLimitAsADraw)
     EXPECT_EQ(info.score, 0);
 }
 
+TEST(Search, KeepsThePawnRaceAliveWhenBehindOnWalls)
+{
+    const auto state = replay(
+        {},
+        {"e2", "f9", "d2", "f8", "e7h", "g8", "g7h", "h8", "h8v", "g8", "d3", "f8", "d4", "e8", "d7v", "e9", "d5", "d9", "c8h", "c9", "d6", "b9", "b7h", "a9", "a6h", "a8", "a7v", "a9", "e6", "b9", "f6", "b8", "f5", "c8", "f6", "d8", "f5", "d7", "f6", "d6"});
+    Searcher searcher(256);
+    const std::atomic_bool stop{false};
+
+    // On ply 41, f5 gives up the race against shortest-path replies.
+    // From g6 South can reach the goal in 15 plies even if North varies its ties.
+    EXPECT_EQ(searcher.search(state, {.depth = 8}, stop), parse_action("g6", state));
+}
+
 TEST(Search, ReturnsLegalActionsOnRandomPositionsForEveryBoardAndSeatCount)
 {
     std::mt19937 rng(17);
@@ -220,6 +233,29 @@ TEST(Search, ObservesMoveTimeWhileSearching)
     EXPECT_LT(elapsed, 500ms);
 }
 
+TEST(Search, ReportsLegalPrincipalVariationsWithSharedSearchWorkers)
+{
+    using namespace std::chrono_literals;
+
+    auto state = GameState::initial({9, 2, 10, 200});
+    Searcher searcher(1);
+    const std::atomic_bool stop{false};
+    for (int turn = 0; turn < 3; ++turn)
+    {
+        SearchInfo last;
+        const auto action = searcher.search(state, {.movetime = 100ms, .threads = 8}, stop, [&](const SearchInfo & info)
+                                            {
+                                                EXPECT_GT(info.depth, last.depth);
+                                                EXPECT_GE(info.nodes, last.nodes);
+                                                expect_legal_pv(state, info.pv);
+                                                last = info; });
+        ASSERT_FALSE(last.pv.empty());
+        EXPECT_EQ(last.pv[0], action);
+        ASSERT_TRUE(state.is_legal(action));
+        state.apply(action);
+    }
+}
+
 TEST(Search, RespondsPromptlyToAStopFlagFromAnotherThread)
 {
     using namespace std::chrono_literals;
@@ -234,7 +270,7 @@ TEST(Search, RespondsPromptlyToAStopFlagFromAnotherThread)
         [&]
         {
             return searcher.search(
-                state, {.depth = 32, .movetime = 3s}, stop, [&](const SearchInfo & info)
+                state, {.depth = 32, .movetime = 3s, .threads = 4}, stop, [&](const SearchInfo & info)
                 {
                     if (info.depth == 1)
                     {

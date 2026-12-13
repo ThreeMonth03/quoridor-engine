@@ -56,3 +56,51 @@ in order using the [reference rules](RULES.md). The full record
 includes the opening. Opening moves have zero recorded search time.
 Forfeits identify the offending seat and reason, with a replay that ends
 at the last legal position.
+
+## Search strength
+
+The table records how the alpha-beta search of #20 was tuned. Each stage
+was kept only when its gain over the previous build at 100 ms per move had a
+95% confidence interval above zero (paired openings, one thread, 16 MB hash).
+
+| Change | Games | Elo over the previous build |
+| --- | ---: | ---: |
+| Late reductions for quiet wall moves | 200 | +139 +/- 52 |
+| Wall-reserve weight 1.5x | 200 | +198 +/- 56 |
+| Wall-reserve weight 2x | 400 | +39 +/- 34 |
+| 8 threads vs 1 thread, same build, 100 ms | 240 | +50 (95% CI +5 to +94) |
+| Root race cost when behind on walls (no retreating shuffles) | 400 | +28 (95% CI -6 to +62) |
+
+The last change fixes a game lost to `greedy` by shuffling the pawn back and
+forth; it is kept for that reason with a non-negative estimate. With it the
+20-game `SearchStrength` test against `greedy` won 60 of 60 games in three
+runs on a loaded machine.
+
+At one second per move with one thread, the final build scored 24-0
+against `greedy` and `random`, 15-1-8 against the untuned build, and
+against gorisanson/quoridor-ai 40-0 at 2,500 simulations, 36-4 at 7,500
+and 37-3 at 20,000 (40 games each; see
+[contrib/external](../contrib/external/README.md)).
+
+Reproduce the current build's results from the repository root after
+`make build`. The gorisanson match also needs Node and
+`QUORIDOR_GORISANSON_DIR`.
+
+```sh
+python -m quoridor.arena --config strength --jobs 8 --out runs/strength --json
+python -m quoridor.arena --config threads --games 160 --seed 73 --jobs 2 \
+    --out runs/threads --json
+python -m quoridor.arena --config search-vs-gorisanson --jobs 6 \
+    --out runs/search-vs-gorisanson --json
+```
+
+To compare two builds, copy each binary under `runs/engines/` (ignored by
+git) before rebuilding and point a configuration's engine commands at
+them. Budget CPU threads across concurrent games: each game can run the
+eight-thread engine during its turn. Check the confidence interval and the
+end reasons before attributing wins to search strength.
+
+The standalone engine defaults to a 256 MB transposition table and up
+to eight hardware threads. An unconstrained `go` uses a 1000 ms move
+budget. Threads share the transposition table in two-player search.
+Four-player searches and searches with a node limit run on one thread.

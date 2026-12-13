@@ -13,7 +13,7 @@ GTEST_OVERRIDE = $(if $(GTEST_SOURCE_DIR),-DFETCHCONTENT_SOURCE_DIR_GOOGLETEST="
 CPP_FILES = $(shell find cpp gtests -type f \( -name '*.cpp' -o -name '*.hpp' \) | sort)
 TIDY_FILES = $(shell find cpp -type f -name '*.cpp' | sort)
 
-.PHONY: build gtest pytest jstest test lint format tidy asan perft
+.PHONY: build gtest pytest jstest test lint format tidy asan tsan perft
 
 build:
 	$(CMAKE) --preset release $(GTEST_OVERRIDE) \
@@ -51,6 +51,11 @@ asan:
 	$(CMAKE) --preset asan $(GTEST_OVERRIDE)
 	+$(CMAKE) --build --preset asan
 	$(CTEST) --test-dir build/asan --output-on-failure
+
+tsan:
+	$(CMAKE) --preset tsan $(GTEST_OVERRIDE)
+	+$(CMAKE) --build --preset tsan
+	$(CTEST) --test-dir build/tsan --output-on-failure
 
 perft: build
 	./build/release/bin/quoridor_perft --size 9 --players 2 --walls 10 --depth 3

@@ -25,7 +25,7 @@ struct SearchInfo;
 class QtpSession
 {
 public:
-    explicit QtpSession(std::ostream & output);
+    explicit QtpSession(std::ostream & output, unsigned max_threads = 1, std::size_t default_hash_mb = 16);
     QtpSession(const QtpSession &) = delete;
     QtpSession(QtpSession &&) = delete;
     QtpSession & operator=(const QtpSession &) = delete;
@@ -44,7 +44,6 @@ private:
 
     static constexpr std::mt19937::result_type DEFAULT_SEED = 0;
     static constexpr int MAX_SEED = 2147483647;
-    static constexpr std::size_t DEFAULT_HASH_MB = 16;
     static constexpr std::size_t MAX_HASH_MB = 256;
 
     enum class CommandKind : std::uint8_t
@@ -100,7 +99,10 @@ private:
     std::vector<MoveRecord> m_record;
     PlayerKind m_player = PlayerKind::SEARCH;
     std::mt19937 m_random{DEFAULT_SEED};
-    std::size_t m_hash_mb = DEFAULT_HASH_MB;
+    unsigned m_max_threads;
+    unsigned m_threads;
+    std::size_t m_default_hash_mb;
+    std::size_t m_hash_mb;
     std::unique_ptr<Searcher> m_searcher;
 
     std::mutex m_input_mutex;

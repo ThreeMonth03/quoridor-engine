@@ -46,6 +46,8 @@ jobs:
           persist-credentials: false
       - name: Run AddressSanitizer and UndefinedBehaviorSanitizer tests
         run: make asan
+      - name: Run ThreadSanitizer tests
+        run: make tsan
 
   lint:
     runs-on: ubuntu-24.04

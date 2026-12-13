@@ -1,0 +1,23 @@
+[game]
+size = 9
+players = 2
+walls = 10
+max_plies = 160
+
+[arena]
+games = 40
+seed = 23
+opening_plies = 4
+anchor = "gorisanson-20000"
+
+[[engines]]
+name = "search"
+command = ["build/release/bin/quoridor_engine"]
+options = { player = "search", threads = 1, hash = 16 }
+go = { movetime = 1000 }
+
+[[engines]]
+name = "gorisanson-20000"
+command = ["node", "contrib/external/gorisanson_qtp.js"]
+options = { player = "search", simulations = 20000 }
+timeout = 60

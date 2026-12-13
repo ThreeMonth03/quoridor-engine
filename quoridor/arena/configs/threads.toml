@@ -1,0 +1,23 @@
+[game]
+size = 9
+players = 2
+walls = 10
+max_plies = 160
+
+[arena]
+games = 160
+seed = 73
+opening_plies = 4
+anchor = "search-1t"
+
+[[engines]]
+name = "search-8t"
+command = ["build/release/bin/quoridor_engine"]
+options = { player = "search", threads = 8, hash = 16 }
+go = { movetime = 100 }
+
+[[engines]]
+name = "search-1t"
+command = ["build/release/bin/quoridor_engine"]
+options = { player = "search", threads = 1, hash = 16 }
+go = { movetime = 100 }

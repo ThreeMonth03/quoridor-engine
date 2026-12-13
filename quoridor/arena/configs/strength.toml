@@ -1,0 +1,29 @@
+[game]
+size = 9
+players = 2
+walls = 10
+max_plies = 160
+
+[arena]
+games = 24
+seed = 23
+opening_plies = 4
+anchor = "greedy"
+
+[[engines]]
+name = "search"
+command = ["build/release/bin/quoridor_engine"]
+options = { player = "search", threads = 1, hash = 16 }
+go = { movetime = 1000 }
+
+[[engines]]
+name = "greedy"
+command = ["build/release/bin/quoridor_engine"]
+options = { player = "greedy" }
+go = { movetime = 1000 }
+
+[[engines]]
+name = "random"
+command = ["build/release/bin/quoridor_engine"]
+options = { player = "random" }
+go = { movetime = 1000 }
