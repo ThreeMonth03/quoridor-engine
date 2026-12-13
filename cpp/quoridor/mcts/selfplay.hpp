@@ -33,6 +33,9 @@ struct SelfPlaySample
     std::vector<float> features;
     std::vector<std::uint8_t> legal_mask;
     std::vector<float> policy;
+    std::vector<float> opponent_policy;
+    std::vector<std::uint8_t> opponent_legal_mask;
+    float moves_left = 0.0F;
     int value_category = -1;
     int players = 0;
     bool full_search = true;

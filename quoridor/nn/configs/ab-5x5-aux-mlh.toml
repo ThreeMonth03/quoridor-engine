@@ -1,0 +1,33 @@
+seed = 28
+generations = 40
+device = "cuda"
+cpu_threads = 4
+
+[model]
+blocks = 6
+channels = 64
+aux_opponent_policy = false
+aux_moves_left = true
+
+[self_play]
+size = 5
+players = 2
+walls = 4
+max_plies = 96
+games = 1024
+pools = 2
+batch_size = 2048
+root = "gumbel"
+gumbel_actions = 16
+full_visits = 16
+fast_visits = 4
+full_probability = 0.25
+temperature_plies = 12
+
+[training]
+batch_size = 2048
+replay_samples = 40_000
+shard_size = 1024
+train_to_sample = 8.0
+learning_rate = 0.001
+weight_decay = 0.0001

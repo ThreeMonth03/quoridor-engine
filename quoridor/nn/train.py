@@ -12,8 +12,18 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from quoridor.nn.config import RunConfig, load_config
-from quoridor.nn.model import Network, training_loss
+from quoridor.nn.config import (
+    ModelConfig,
+    RunConfig,
+    SelfPlayConfig,
+    load_config,
+)
+from quoridor.nn.model import (
+    Network,
+    moves_left_loss,
+    opponent_policy_loss,
+    training_loss,
+)
 from quoridor.nn.replay import ReplayBuffer
 from quoridor.nn.selfplay import (
     Evaluator,
@@ -120,7 +130,7 @@ class Trainer:
             # Keep the identity of existing single-size checkpoints.
             del self.identity["self_play"]["sizes"]
             del self.identity["self_play"]["size_weights"]
-        self.model = Network(**asdict(config.model)).to(self.device)
+        self.model = Network(**config.model.network_options()).to(self.device)
         if self.use_amp:
             self.model.to(memory_format=torch.channels_last)
         if initial_model is not None:
@@ -163,7 +173,14 @@ class Trainer:
     def _restore(self, checkpoint: dict) -> None:
         if checkpoint["version"] != CHECKPOINT_VERSION:
             raise ValueError("unsupported training checkpoint version")
-        if checkpoint["config"] != self.identity:
+        identity = dict(checkpoint["config"])
+        identity["model"] = asdict(ModelConfig(**identity["model"]))
+        identity["self_play"] = {
+            "root": SelfPlayConfig.root,
+            "gumbel_actions": SelfPlayConfig.gumbel_actions,
+            **identity["self_play"],
+        }
+        if identity != self.identity:
             raise ValueError("run settings differ from the checkpoint")
         self.model.load_state_dict(checkpoint["model"])
         self.optimizer.load_state_dict(checkpoint["optimizer"])
@@ -200,6 +217,7 @@ class Trainer:
 
     def _train(self, new_samples: int) -> dict[str, float]:
         settings = self.config.training
+        model = self.config.model
         batch_size = settings.batch_size
         self.training_credit += new_samples * settings.train_to_sample
         steps = int(self.training_credit // batch_size)
@@ -215,7 +233,9 @@ class Trainer:
             with torch.autocast(
                 self.device.type, dtype=torch.float16, enabled=self.use_amp
             ):
-                policy, value = self.model(features)
+                policy, value, opponent, moves_left = self.model(
+                    features, auxiliary=True
+                )
             losses = training_loss(
                 policy,
                 value,
@@ -224,6 +244,21 @@ class Trainer:
                 torch.from_numpy(batch["value_category"]).to(self.device),
             )
             total = losses.total
+            if opponent is not None:
+                reply_loss = opponent_policy_loss(
+                    opponent,
+                    torch.from_numpy(batch["opponent_legal_mask"]).to(
+                        self.device
+                    ),
+                    torch.from_numpy(batch["opponent_policy"]).to(self.device),
+                )
+                total = total + model.aux_opponent_policy_weight * reply_loss
+            if moves_left is not None:
+                plies_loss = moves_left_loss(
+                    moves_left,
+                    torch.from_numpy(batch["moves_left"]).to(self.device),
+                )
+                total = total + model.aux_moves_left_weight * plies_loss
             self.scaler.scale(total).backward()
             self.scaler.step(self.optimizer)
             self.scaler.update()

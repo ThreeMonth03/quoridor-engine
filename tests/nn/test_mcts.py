@@ -93,12 +93,13 @@ def test_pool_batches_distinct_leaves_from_one_tree(root):
     pool.submit(*uniform(features, mask))
 
 
-def test_self_play_samples_replay_in_the_canonical_frame():
+@pytest.mark.parametrize("max_plies", [0, 5])
+def test_self_play_samples_replay_in_the_canonical_frame(max_plies):
     config = _core.SelfPlayConfig(
-        size=3, walls=0, max_plies=5, full_visits=1, full_probability=1
+        size=3, walls=0, max_plies=max_plies, full_visits=1, full_probability=1
     )
     pool = _core.SelfPlayPool(config, games=3, seed=2)
-    game = _core.GameState(3, 2, 0, 5)
+    game = _core.GameState(3, 2, 0, max_plies)
     expected = []
     for action in ("b2", "b1"):
         expected.append(
@@ -135,7 +136,69 @@ def test_self_play_samples_replay_in_the_canonical_frame():
             assert sample["value_category"] == _core.value_index(
                 state, game.winner
             )
+            assert sample["moves_left"] == pytest.approx(
+                (game.ply - state.ply) / (max_plies or 16 * 3)
+            )
+        first, last = result["samples"]
+        assert_reply(first, last, expected[0][0], expected[1][0])
+        assert last["opponent_policy"] is last["opponent_legal_mask"] is None
     assert pool.take_samples() == []
+
+
+def assert_reply(sample, reply, frame, reply_frame):
+    target = np.zeros_like(reply["policy"])
+    mask = np.zeros_like(reply["legal_mask"])
+    for index in np.flatnonzero(reply["legal_mask"]):
+        action = reply_frame.action_from_index(int(index))
+        mapped = frame.action_index(action)
+        target[mapped] = reply["policy"][index]
+        mask[mapped] = 1
+    np.testing.assert_array_equal(sample["opponent_policy"], target)
+    np.testing.assert_array_equal(sample["opponent_legal_mask"], mask)
+
+
+@pytest.mark.parametrize("root", ["puct", "gumbel"])
+def test_four_player_reply_targets_skip_fast_plies(root):
+    config = _core.SelfPlayConfig(
+        size=5,
+        players=4,
+        walls=2,
+        max_plies=8,
+        full_visits=10,
+        fast_visits=2,
+        full_probability=0.5,
+        root=root,
+    )
+    # Index conversion depends only on board size and the seat to move.
+    state = _core.GameState(5, 4, 2)
+    frames = []
+    for _ in range(4):
+        frames.append(state.copy())
+        state.apply(state.legal_actions()[0])
+
+    pool = _core.SelfPlayPool(config, games=24, seed=66)
+    _, results = play_pool(pool, 5, uniform, results=True)
+    adjacent = set()
+    gaps = 0
+    for result in results:
+        samples = {sample["ply"]: sample for sample in result["samples"]}
+        last = max(samples, default=-1)
+        for ply, sample in samples.items():
+            assert sample["moves_left"] == (result["plies"] - ply) / 8
+            if ply + 1 in samples:
+                assert_reply(
+                    sample,
+                    samples[ply + 1],
+                    frames[ply % 4],
+                    frames[(ply + 1) % 4],
+                )
+                adjacent.add(ply % 4)
+            else:
+                assert sample["opponent_policy"] is None
+                assert sample["opponent_legal_mask"] is None
+                gaps += ply < last
+    assert adjacent == {0, 1, 2, 3}
+    assert gaps > 0
 
 
 def test_fast_only_results_are_drained_in_completion_order():

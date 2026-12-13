@@ -72,6 +72,37 @@ def test_replay_window_clips_a_shard_and_recovers_committed_cursor(tmp_path):
     assert set(drawn["features"][:, 10, 0, 0]) == set(range(4, 8))
 
 
+def test_replay_mixes_legacy_and_auxiliary_shards(tmp_path):
+    legacy = example()
+    np.savez(
+        tmp_path / "000000000000-000000000001-s5.npz",
+        **{name: np.stack([value]) for name, value in legacy.items()},
+    )
+    replay_buffer = replay.ReplayBuffer(tmp_path, 10, 2, cursor=1)
+    samples = [example(2), example(4)]
+    for sample in samples:
+        sample["opponent_policy"] = sample["policy"].copy()
+        sample["opponent_legal_mask"] = sample["legal_mask"].copy()
+        sample["moves_left"] = 0.25
+    replay_buffer.append(samples)
+    batch = replay_buffer.sample(128, np.random.default_rng(27))
+
+    missing = batch["moves_left"] == -1
+    assert missing.any()
+    assert (batch["moves_left"][~missing] == 0.25).all()
+    assert not batch["opponent_legal_mask"][missing].any()
+    assert not batch["opponent_policy"][missing].any()
+    valid = batch["opponent_legal_mask"].any(axis=1)
+    two_player = batch["players"] == 2
+    np.testing.assert_array_equal(valid[two_player], ~missing[two_player])
+    assert valid[~two_player].any() and (~valid[~two_player]).any()
+    for name, source in zip(
+        replay.OPPONENT_FIELDS, ("policy", "legal_mask"), strict=True
+    ):
+        np.testing.assert_array_equal(batch[name][valid], batch[source][valid])
+        assert not batch[name][~valid].any()
+
+
 def test_mixed_replay_draws_one_size_weighted_by_its_active_samples(tmp_path):
     buffer = replay.ReplayBuffer(tmp_path, window=7, shard_size=3)
     sizes = [7, 5, 5, 5, 7, 5, 9, 5, 9]
@@ -150,19 +181,25 @@ def assert_checkpoint_equal(actual, expected):
 
 
 @pytest.mark.parametrize(
-    ("boards", "games_by_size"),
+    ("boards", "games_by_size", "heads"),
     [
-        ("size = 5\nwalls = 0\nmax_plies = 4", {5: 5}),
+        ("size = 5\nwalls = 0\nmax_plies = 4", {5: 5}, ""),
         (
             "sizes = [5, 7, 9]\nsize_weights = [1, 2, 5]\n"
             "walls = [0, 1, 2]\nmax_plies = [1, 2, 3]",
             {5: 1, 7: 1, 9: 3},
+            "",
+        ),
+        (
+            "size = 5\nwalls = 0\nmax_plies = 4",
+            {5: 5},
+            "aux_opponent_policy = true\naux_moves_left = true",
         ),
     ],
-    ids=["single-size", "mixed-sizes"],
+    ids=["single-size", "mixed-sizes", "auxiliary-heads"],
 )
 def test_tiny_cli_checkpoint_round_trip_and_exact_resume(
-    tmp_path, boards, games_by_size
+    tmp_path, boards, games_by_size, heads
 ):
     config = tmp_path / "tiny.toml"
     config.write_text(
@@ -172,6 +209,7 @@ cpu_threads = 1
 [model]
 blocks = 1
 channels = 8
+{heads}
 [self_play]
 {boards}
 games = 5
@@ -210,7 +248,8 @@ train_to_sample = 3.5
             np.load(path) as actual,
             np.load(continuous / "replay" / path.name) as expected,
         ):
-            for name in replay.FIELDS:
+            assert actual.files == expected.files
+            for name in actual.files:
                 np.testing.assert_array_equal(actual[name], expected[name])
     rows = list(csv.DictReader(metrics.read_text().splitlines()))
     assert rows[0] == initial_row
@@ -232,6 +271,47 @@ train_to_sample = 3.5
         assert positions_per_second == pytest.approx(
             float(row["positions_per_second"])
         )
+
+
+def test_legacy_checkpoint_loads_for_evaluation_and_resume(tmp_path):
+    config = importlib.import_module("quoridor.nn.config")
+    train_module = importlib.import_module("quoridor.nn.train")
+    evaluator = importlib.import_module("quoridor.nn.selfplay").Evaluator
+    settings = config.RunConfig(
+        seed=38,
+        device="cpu",
+        cpu_threads=1,
+        model=config.ModelConfig(blocks=1, channels=8),
+        self_play=config.SelfPlayConfig(
+            size=5, walls=0, max_plies=3, games=2, full_visits=2
+        ),
+        training=config.TrainingConfig(batch_size=4),
+    )
+    trainer = train_module.Trainer(settings, tmp_path, None)
+    trainer.generation_step()
+    current = checkpoint(tmp_path / "ckpt-0001.pt")
+    legacy_config = dict(current["config"])
+    legacy_config["model"] = {"blocks": 1, "channels": 8}
+    legacy_config["self_play"] = {
+        name: value
+        for name, value in current["config"]["self_play"].items()
+        if name not in ("root", "gumbel_actions")
+    }
+    legacy = current | {"config": legacy_config}
+    state = example()
+    inputs = (state["features"][None], state["legal_mask"][None])
+    old = evaluator.from_checkpoint(legacy, torch.device("cpu"))
+    new = evaluator.from_checkpoint(current, torch.device("cpu"))
+    for actual, expected in zip(old(*inputs), new(*inputs), strict=True):
+        np.testing.assert_array_equal(actual, expected)
+
+    restored = train_module.Trainer(settings, tmp_path, legacy)
+    assert restored.generation == 1
+    assert restored.step == current["step"] > 0
+    assert_checkpoint_equal(restored.model.state_dict(), current["model"])
+    assert_checkpoint_equal(
+        restored.optimizer.state_dict(), current["optimizer"]
+    )
 
 
 def test_init_copies_only_model_weights_between_board_sizes(tmp_path):
