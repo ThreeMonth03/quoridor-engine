@@ -18,6 +18,11 @@ from quoridor.nn.config import (
     SelfPlayConfig,
     load_config,
 )
+from quoridor.nn.inference import (
+    Evaluator,
+    feature_tensor,
+    resolve_device,
+)
 from quoridor.nn.model import (
     Network,
     moves_left_loss,
@@ -25,12 +30,7 @@ from quoridor.nn.model import (
     training_loss,
 )
 from quoridor.nn.replay import ReplayBuffer
-from quoridor.nn.selfplay import (
-    Evaluator,
-    feature_tensor,
-    resolve_device,
-    self_play,
-)
+from quoridor.nn.selfplay import self_play
 
 CHECKPOINT_VERSION = 1
 LOSS_FIELDS = (
@@ -131,6 +131,7 @@ class Trainer:
             del self.identity["self_play"]["sizes"]
             del self.identity["self_play"]["size_weights"]
         self.model = Network(**config.model.network_options()).to(self.device)
+        self.evaluator: Evaluator | None = None
         if self.use_amp:
             self.model.to(memory_format=torch.channels_last)
         if initial_model is not None:
@@ -180,6 +181,8 @@ class Trainer:
             "gumbel_actions": SelfPlayConfig.gumbel_actions,
             **identity["self_play"],
         }
+        # Older checkpoints predate inference settings.
+        identity.setdefault("inference", self.identity["inference"])
         if identity != self.identity:
             raise ValueError("run settings differ from the checkpoint")
         self.model.load_state_dict(checkpoint["model"])
@@ -277,9 +280,13 @@ class Trainer:
     def generation_step(self) -> dict:
         """Generate games, update the model, and commit the results."""
         settings = self.config.self_play
-        result = self_play(
-            settings, Evaluator(self.model, self.device), self.rng
-        )
+        if self.evaluator is None:
+            self.evaluator = Evaluator(
+                self.model, self.device, self.config.inference
+            )
+        else:
+            self.evaluator.refresh(self.model)
+        result = self_play(settings, self.evaluator, self.rng)
         self.replay.append(result.samples)
         count = len(result.samples)
         losses = self._train(count)

@@ -1,4 +1,4 @@
-"""Verify QTP conformance and search behavior with a tiny CPU model."""
+"""Verify QTP conformance and legal play with a tiny network."""
 
 import importlib
 import os
@@ -19,7 +19,7 @@ model = importlib.import_module("quoridor.nn.model")
 
 
 @pytest.fixture(scope="module")
-def nn_command(tmp_path_factory):
+def nn_checkpoint(tmp_path_factory):
     checkpoint = tmp_path_factory.mktemp("nn-engine") / "ckpt-0000.pt"
     settings = {"blocks": 1, "channels": 8}
     with torch.random.fork_rng(devices=[]):
@@ -32,6 +32,10 @@ def nn_command(tmp_path_factory):
         },
         checkpoint,
     )
+    return checkpoint
+
+
+def command(checkpoint, device):
     return [
         sys.executable,
         "-m",
@@ -39,8 +43,13 @@ def nn_command(tmp_path_factory):
         "--checkpoint",
         str(checkpoint),
         "--device",
-        "cpu",
+        device,
     ]
+
+
+@pytest.fixture(scope="module")
+def nn_command(nn_checkpoint):
+    return command(nn_checkpoint, "cpu")
 
 
 def test_nn_engine_passes_qtp_conformance(nn_command):
@@ -114,3 +123,31 @@ def test_stop_interrupts_long_search_and_returns_legal_move(nn_command):
         assert engine._search_result("go", deadline, None) in legal
         assert engine._read("state", deadline).startswith("ok size=9 ")
         engine.stop()
+
+
+@pytest.mark.parametrize(
+    "device",
+    [
+        "cpu",
+        pytest.param(
+            "cuda",
+            marks=pytest.mark.skipif(
+                not torch.cuda.is_available(), reason="CUDA unavailable"
+            ),
+        ),
+    ],
+)
+def test_nn_engine_plays_a_legal_game_over_qtp(nn_checkpoint, device):
+    state = core.GameState(5, 2, 4, 24)
+    with Engine(command(nn_checkpoint, device), timeout=30) as engine:
+        engine.newgame(size=5, players=2, walls=4, max_plies=24)
+        while not state.is_terminal:
+            legal = set(state.legal_actions())
+            assert set(engine.legal()) == legal
+            action = engine.go(nodes=16)
+            assert action in legal
+            state.apply(action)
+            engine.play(action)
+        assert engine.state()["result"] == (
+            "draw" if state.winner is None else "win"
+        )

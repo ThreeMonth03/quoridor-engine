@@ -3,9 +3,14 @@
 import math
 import tomllib
 from dataclasses import asdict, dataclass, field
+from itertools import pairwise
 from pathlib import Path
 
 from quoridor import _core
+
+DEFAULT_BATCH_BUCKETS = (1, 8, 32, 64)
+# Above 64 leaves, default buckets step by 128 so padding wastes little work.
+BATCH_BUCKET_STEP = 128
 
 
 def _positive_ints(**fields: int) -> None:
@@ -185,6 +190,28 @@ class TrainingConfig:
 
 
 @dataclass(frozen=True)
+class InferenceConfig:
+    """Set CUDA compilation and the fixed widths used for evaluation."""
+
+    compile: bool = False
+    batch_buckets: tuple[int, ...] | None = None
+
+    def __post_init__(self) -> None:
+        if type(self.compile) is not bool:
+            raise ValueError("inference compile must be a boolean")
+        buckets = self.batch_buckets
+        if buckets is None:
+            return
+        if not isinstance(buckets, (list, tuple)) or not buckets:
+            raise ValueError("batch_buckets must be a nonempty list")
+        if any(type(width) is not int or width <= 0 for width in buckets):
+            raise ValueError("batch_buckets must contain positive integers")
+        if any(left >= right for left, right in pairwise(buckets)):
+            raise ValueError("batch_buckets must be strictly increasing")
+        object.__setattr__(self, "batch_buckets", tuple(buckets))
+
+
+@dataclass(frozen=True)
 class RunConfig:
     """Set the reproducible training parameters and generation limit."""
 
@@ -195,6 +222,7 @@ class RunConfig:
     model: ModelConfig = field(default_factory=ModelConfig)
     self_play: SelfPlayConfig = field(default_factory=SelfPlayConfig)
     training: TrainingConfig = field(default_factory=TrainingConfig)
+    inference: InferenceConfig = field(default_factory=InferenceConfig)
 
     def __post_init__(self) -> None:
         _positive_ints(
@@ -206,6 +234,19 @@ class RunConfig:
             raise ValueError(
                 "seed must be a nonnegative signed 64-bit integer"
             )
+        width = self.self_play.batch_size
+        buckets = self.inference.batch_buckets
+        if buckets is None:
+            buckets = tuple(
+                b for b in DEFAULT_BATCH_BUCKETS if b < width
+            ) + tuple(range(BATCH_BUCKET_STEP, width, BATCH_BUCKET_STEP))
+            object.__setattr__(
+                self,
+                "inference",
+                InferenceConfig(self.inference.compile, (*buckets, width)),
+            )
+        elif buckets[-1] != width:
+            raise ValueError("largest batch bucket must equal batch_size")
 
 
 def load_config(path: Path) -> RunConfig:
@@ -216,5 +257,6 @@ def load_config(path: Path) -> RunConfig:
         model=ModelConfig(**fields.pop("model", {})),
         self_play=SelfPlayConfig(**fields.pop("self_play", {})),
         training=TrainingConfig(**fields.pop("training", {})),
+        inference=InferenceConfig(**fields.pop("inference", {})),
         **fields,
     )

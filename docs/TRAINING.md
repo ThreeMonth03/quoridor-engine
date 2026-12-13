@@ -45,6 +45,8 @@ python -m quoridor.nn.train --config quoridor/nn/configs/tiny.toml \
 checks the remaining run settings against the checkpoint. Checkpoints
 record which auxiliary heads are enabled and their loss weights. Older
 checkpoints without these settings load with both heads disabled.
+Checkpoints written before the `[inference]` table was introduced use the
+current run's inference settings on their first resume.
 
 Use `--init` to start in a new directory with the model weights from a
 checkpoint. Match the source model's `blocks`, `channels` and auxiliary
@@ -101,8 +103,29 @@ The model follows [the NN encoding](NN.md). A residual trunk feeds three
 spatial policy planes and one pooled pass logit. The value head uses global
 mean and max pooling and predicts five outcome logits. Training uses masked
 policy cross-entropy, outcome cross-entropy and AdamW weight decay. CUDA
-uses channels-last convolutions, FP16 autocast and gradient scaling. The
-trainer computes the loss and the evaluator returns probabilities in FP32.
+training uses channels-last convolutions, FP16 autocast and gradient
+scaling. The trainer computes the loss in FP32.
+
+Self-play uses an evaluation snapshot that folds batch normalization into
+the trunk convolutions. It runs the network in FP32 on CPU and in FP16 with
+channels-last convolutions on CUDA. Search receives FP32 policy logits and
+value probabilities. Opt in to `torch.compile` with CUDA graphs using the
+`[inference]` table. CPU evaluation runs eagerly even when `compile` is set.
+
+```toml
+[inference]
+compile = true
+batch_buckets = [64, 256, 1024, 2048]
+```
+
+Each call pads to the smallest bucket that fits and returns only the real
+leaves. List positive buckets in increasing order and set the last one to
+`self_play.batch_size`. The defaults use the widths 1, 8, 32 and 64, then
+every multiple of 128 below that limit, plus the limit itself. Coarser
+buckets waste work: self-play batches on 9x9 averaged about 700 leaves, so
+a 1,024-leaf bucket padded away most of the compiled speedup. CUDA compilation is off by
+default. It takes time to warm up on each board and bucket shape. Subsequent
+generations refresh the weights without replacing their storage.
 
 Enable auxiliary heads individually in the `[model]` table. Both default
 to disabled.
@@ -151,13 +174,12 @@ global replay stream. A change of size starts a new shard. Existing
   leaves; training batches hold 256 examples. The replay window of 40,000
   examples uses host memory and disk. These settings target the 6 GB GPU
   and a run of a few hours.
-  On the RTX 2060, per-batch overhead dominates small batches: with 128
-  games and 256-leaf batches the evaluator averaged 148 leaves per call and
-  44,000 leaves/s at 19% GPU utilisation, while 1,024 games and 2,048-leaf
-  batches averaged 1,083 leaves per call and 191,000 leaves/s at 35%, using
-  about 300 MiB of GPU memory. Evaluation still takes 98% of self-play
-  time, so host-side inference overhead, not GPU compute, is the
-  bottleneck to attack next.
+  With the original evaluator on the RTX 2060, 128 games with 256-leaf
+  batches averaged 148 leaves per call and 44,000 leaves/s at 19% GPU
+  utilization. With 1,024 games and 2,048-leaf batches, the corresponding
+  figures were 1,083 leaves per call and 191,000 leaves/s at 35%, using
+  about 300 MiB of GPU memory. Evaluation took 98% of self-play time in
+  the larger run.
 
 Set `self_play.root` to `"puct"` (the default) or `"gumbel"`. With
 Gumbel, `self_play.gumbel_actions` defaults to 16 and caps the number of
@@ -237,6 +259,41 @@ Compare utilization with `evaluator_seconds`, `pool_wait_seconds` and
 wait measures time the evaluation thread spent waiting for the next native
 batch. Both can be compared with the generation's `self_play_seconds`.
 
+GPU forward compute dominates the evaluator on 9x9. The isolated forward
+times below were measured on an RTX 2060 at batch 1024. Model sizes are
+given as residual blocks by channels.
+
+| Model | Autocast | Pure FP16 | Max autotune without CUDA graphs | Max autotune with CUDA graphs |
+| --- | ---: | ---: | ---: | ---: |
+| 6x64 | 8.95 ms | 7.60 ms | 5.59 ms | 5.37 ms |
+| 10x128 | 42.8 ms | 41.6 ms | 35.8 ms | 35.7 ms |
+
+To measure evaluator throughput including host-device transfers, run the
+comparison once you have the GPU lease. It checks that the outputs agree
+and reports time per call and leaves per second after warmup.
+
+```sh
+PYTHONPATH=. python contrib/benchmark/inference.py --device cuda \
+    --size 9 --blocks 6 --channels 64 --batch 1024
+```
+
+On the RTX 2060 the benchmark gives, at batch 1024 (800 for 5x5):
+
+| Board, model | Previous evaluator | Folded, FP16, compiled | Speedup |
+| --- | ---: | ---: | ---: |
+| 5x5, 6x64 | 268,800 leaves/s | 369,900 leaves/s | 1.38x |
+| 9x9, 6x64 | 128,700 leaves/s | 173,900 leaves/s | 1.35x |
+| 9x9, 8x96 | 41,700 leaves/s | 49,900 leaves/s | 1.20x |
+| 9x9, 10x128 | 26,600 leaves/s | 31,200 leaves/s | 1.18x |
+
+Larger networks gain less because they already keep the GPU busier.
+In 9x9 self-play (6x64 warm-started from the 5x5 network, Gumbel 32/8
+visits, 1,024 games and 2,048-leaf batches per generation) the evaluator
+took over 99% of self-play time. The previous evaluator reached 108,000
+and 111,000 leaves/s in two generations. With `compile = true` and the
+default buckets, later generations reached 152,000 to 153,000 leaves/s
+(1.38x); the first generation is slower while the shapes compile.
+
 After training, compare a single-size checkpoint with uniform-prior MCTS.
 Each opening is played twice with the network taking each seat once.
 Both sides use the same visit budget and the uniform side uses a neutral
@@ -261,7 +318,8 @@ python -m quoridor.nn.engine --checkpoint runs/5x5/ckpt-0012.pt --device cpu
 uses 800 simulations by default. Change that budget with
 `setoption simulations=<count>`. The progress score scales the root value
 for the seat to move by 100. Four-player scores first subtract the neutral
-share of 0.25.
+share of 0.25. The engine uses eager inference and buckets of 1, 2, 4 and
+8 leaves to keep move latency low.
 
 To rate a checkpoint against the C++ alpha-beta engine, build the C++
 engine and copy `quoridor/arena/configs/nn-5x5.toml`. Replace
@@ -304,11 +362,7 @@ engines, with the network on the GPU and paired openings:
 | 300 | tuned (#20), 8 threads | 200 | 122-0-78 | +78 +/- 49 |
 
 Strength rose quickly until about generation 150 and then levelled off;
-generations 150 and 300 are within each other's error bars. Evaluation
-took 98% of self-play time at 35% GPU utilisation, so the next gains for
-larger boards come from cheaper inference calls (fewer host-device copies,
-CUDA graphs or a C++ inference path) and from more visits or a larger
-network once the GPU is busy.
+generations 150 and 300 are within each other's error bars.
 
 The 5x5 game with 4 walls each is solved as a second-player win
 ([grantslatton/quoridor-solving](https://github.com/grantslatton/quoridor-solving),

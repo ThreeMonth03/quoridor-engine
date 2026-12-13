@@ -8,7 +8,13 @@ import torch
 
 from quoridor import _core
 from quoridor.nn.config import SelfPlayConfig
-from quoridor.nn.selfplay import Evaluation, Evaluator, resolve_device
+from quoridor.nn.inference import (
+    SEARCH_BATCH_SIZE,
+    SEARCH_INFERENCE,
+    Evaluation,
+    Evaluator,
+    resolve_device,
+)
 
 
 def _uniform(features: np.ndarray, legal_mask: np.ndarray) -> Evaluation:
@@ -55,6 +61,7 @@ def _match(
                     board,
                     callback,
                     simulations=visits,
+                    batch_size=SEARCH_BATCH_SIZE,
                     c_puct=config.c_puct,
                     fpu_reduction=config.fpu_reduction,
                 )
@@ -96,7 +103,7 @@ def main() -> None:
     except ValueError as error:
         parser.error(str(error))
     wins, losses, draws = _match(
-        Evaluator.from_checkpoint(checkpoint, device),
+        Evaluator.from_checkpoint(checkpoint, device, SEARCH_INFERENCE),
         config,
         args.games,
         visits,
