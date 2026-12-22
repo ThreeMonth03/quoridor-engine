@@ -314,12 +314,12 @@ TEST(Players, RandomSamplesPawnMovesAndWallsWithARepeatableSeed)
     {
         const auto action = random_action(state, first);
         EXPECT_EQ(action, random_action(state, second));
-        const auto found = std::find(legal.begin(), legal.end(), action);
+        const auto found = std::ranges::find(legal, action);
         ASSERT_NE(found, legal.end());
         seen[static_cast<std::size_t>(found - legal.begin())] = true;
     }
-    EXPECT_TRUE(std::all_of(seen.begin(), seen.end(), [](bool found)
-                            { return found; }));
+    EXPECT_TRUE(std::ranges::all_of(seen, [](bool found)
+                                    { return found; }));
 }
 
 TEST(Players, BothBaselinesReturnAForcedPass)
@@ -339,8 +339,8 @@ TEST(Players, GreedyReturnsALegalActionInAFourPlayerPositionWithOnlyWalls)
     ActionList legal;
     state.legal_actions(legal);
     ASSERT_FALSE(legal.empty());
-    ASSERT_TRUE(std::all_of(legal.begin(), legal.end(), [](Action action)
-                            { return action.kind == ActionKind::VWALL; }));
+    ASSERT_TRUE(std::ranges::all_of(legal, [](Action action)
+                                    { return action.kind == ActionKind::VWALL; }));
 
     std::mt19937 rng(17);
     EXPECT_TRUE(state.is_legal(greedy_action(state, rng)));

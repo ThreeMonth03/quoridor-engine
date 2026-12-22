@@ -57,7 +57,7 @@ TEST(NnEncoding, RoundTripsLegalActionsInEveryFrame)
 TEST(NnEncoding, CounterClockwiseTurnsRotateWallCentersAndOrientations)
 {
     constexpr int SIZE = 5;
-    constexpr int AREA = SIZE * SIZE;
+    constexpr std::size_t AREA = std::size_t{SIZE} * SIZE;
     auto state = GameState::initial({.size = SIZE, .players = 4, .walls = 2});
     state.apply_checked(parse_action("b2h", SIZE));
     EXPECT_EQ(state.current_player(), 1);

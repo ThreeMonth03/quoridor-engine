@@ -43,7 +43,7 @@ std::vector<std::string> pawn_moves(const GameState & state)
             moves.push_back(format_action(action, state.config().size));
         }
     }
-    std::sort(moves.begin(), moves.end());
+    std::ranges::sort(moves);
     return moves;
 }
 
@@ -249,8 +249,8 @@ TEST(GameState, StuckPawnMustPlaceWallWhenPossible)
     ActionList actions;
     state.legal_actions(actions);
     ASSERT_FALSE(actions.empty());
-    EXPECT_TRUE(std::all_of(actions.begin(), actions.end(), [](Action action)
-                            { return action.kind == ActionKind::HWALL || action.kind == ActionKind::VWALL; }));
+    EXPECT_TRUE(std::ranges::all_of(actions, [](Action action)
+                                    { return action.kind == ActionKind::HWALL || action.kind == ActionKind::VWALL; }));
     EXPECT_FALSE(state.is_legal(parse_action("pass", 5)));
 }
 
@@ -298,7 +298,7 @@ TEST(GameState, FastAndSlowWallChecksAgree)
                     state.legal_actions(fast);
                     state.legal_actions_slow(slow);
                     ASSERT_EQ(fast.size(), slow.size());
-                    ASSERT_TRUE(std::is_permutation(fast.begin(), fast.end(), slow.begin(), slow.end()));
+                    ASSERT_TRUE(std::ranges::is_permutation(fast, slow));
                     if (state.is_terminal())
                     {
                         EXPECT_EQ(fast.size(), 0U);
