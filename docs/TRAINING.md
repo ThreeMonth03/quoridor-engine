@@ -253,6 +253,54 @@ reflection swaps relative seats 1 and 3 in those probabilities. Rows
 without search probabilities use the final result alone, including
 rows from older shards.
 
+### Results on one 9x9 data set
+
+Each row trains a new network for 2,000 updates of 2,048 examples on the
+same 750,000 positions, with one random seed. The positions come from games
+that `ckpt-2000` played against itself with 200 simulations per recorded
+move. The losses are measured on 37,500 held-out positions, and the value
+loss against game results. Every row except the fifth clips gradients at 2.0.
+
+| Network | Settings | Policy loss | Value loss |
+| --- | --- | ---: | ---: |
+| 6x64 | constant rate 0.001 | 1.169 | 0.450 |
+| 6x64 | constant rate, averaged weights | 1.115 | 0.414 |
+| 6x64 | cosine, averaged weights | 1.107 | 0.407 |
+| 6x64, global pooling | cosine, averaged weights | 1.087 | 0.398 |
+| 6x64, global pooling | the same without gradient clipping | 1.096 | 0.402 |
+| 6x64, global pooling | the same with `value_mix = 0.25` | 1.080 | 0.410 |
+| 6x96, global pooling | cosine, averaged weights | 1.039 | 0.384 |
+| 10x96, global pooling | cosine, averaged weights | 1.018 | 0.375 |
+| 10x128, global pooling | cosine, averaged weights | 0.999 | 0.372 |
+
+The cosine schedule starts at 0.002 after a warm-up, the averages use
+`ema_decay = 0.999`, and global pooling means `global_pooling = 3`.
+
+A lower loss does not prove better play, and a larger network finishes fewer
+simulations in the same time. The next table lets the networks play. Each
+side gets the simulations it completes at the same time per move on the
+RTX 2060, measured without compilation. All networks use global pooling.
+
+| Match | Simulations | Score (W-D-L) | Elo of the first |
+| --- | --- | ---: | ---: |
+| 10x128 against 6x64 | 591 and 1,200 | 111-3-86 | +44 [+1, +88] |
+| 10x96 against 6x64 | 725 and 1,200 | 101-1-98 | +5 [-34, +45] |
+| `value_mix = 0.25` against 0, both 6x64 | 400 each | 199-1-200 | -1 [-32, +31] |
+
+Use these settings for a new 9x9 run on this GPU:
+
+- a cosine schedule that ends near the last update, with a few hundred
+  warm-up steps;
+- `ema_decay` between 0.998 and 0.999;
+- `global_pooling = 3`, which adds about 18% to the inference time of 6x64
+  in batches of 1,024;
+- 10 blocks with 128 channels if the run can last a day or more, because
+  self-play is then about six times slower than with 6x64;
+- `gradient_clip = 2.0`, which gave slightly lower losses than training without it.
+
+Leave `value_mix` at zero. It improved the policy loss slightly but did not
+change the playing strength.
+
 ## Compare auxiliary heads on 5x5
 
 `ab-5x5-aux-base.toml`, `ab-5x5-aux-opp.toml` and `ab-5x5-aux-mlh.toml`
