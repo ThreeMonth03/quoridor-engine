@@ -4,6 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Quoridor</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23315734'/%3E%3Cpath d='M16 5v22M5 16h22' stroke='%23e9eee7' stroke-width='3'/%3E%3C/svg%3E">
     <link rel="stylesheet" href="/style.css">
     <script src="/app.js" type="module"></script>
 </head>
@@ -14,8 +15,8 @@
                 <span class="brand-mark" aria-hidden="true"></span>
                 <h1>Quoridor</h1>
             </div>
-            <button class="primary" id="new-game" type="button" disabled>
-                New game <kbd>N</kbd>
+            <button class="primary" id="new-game" type="button" aria-keyshortcuts="N" disabled>
+                New game <kbd aria-hidden="true">N</kbd>
             </button>
         </div>
     </header>
@@ -28,11 +29,11 @@
                 </div>
                 <label class="best-move-toggle">
                     <input type="checkbox" id="show-best-move">
-                    Best move
+                    <span>Best move</span>
                 </label>
             </header>
             <div class="board-stage">
-                <svg id="board" role="group" aria-label="Quoridor board"
+                <svg id="board" role="group" tabindex="-1" aria-label="Quoridor board"
                     viewBox="0 0 636 636"></svg>
                 <div id="probability-bar" role="img" aria-label="Win probability: Unavailable"></div>
                 <section class="game-over" id="game-over" aria-labelledby="board-result" hidden>
@@ -43,7 +44,10 @@
                 </section>
             </div>
             <div class="board-footer">
-                <p id="board-hint">Starting a game...</p>
+                <div>
+                    <p id="board-hint">Starting a game...</p>
+                    <p id="pass-hints" hidden></p>
+                </div>
                 <button id="pass" type="button" hidden>Pass turn</button>
             </div>
         </section>
@@ -51,34 +55,43 @@
         <aside class="sidebar" aria-label="Game details">
             <section class="panel turn-panel" id="turn-panel">
                 <div class="turn" role="status">
-                    <span class="turn-dot" aria-hidden="true"></span>
-                    <div>
-                        <h2 id="turn">Loading game</h2>
-                        <p id="turn-detail"></p>
-                    </div>
+                    <h2 id="turn">Loading game</h2>
+                    <p id="turn-detail"></p>
                 </div>
                 <div class="turn-controls">
                     <button id="back-to-live" type="button" hidden>Back to live</button>
-                    <button id="undo" type="button" disabled>Undo <kbd>U</kbd></button>
+                    <button id="undo" type="button" aria-keyshortcuts="U" disabled>
+                        Undo <kbd aria-hidden="true">U</kbd>
+                    </button>
                 </div>
             </section>
             <p class="callout" id="error" role="alert" hidden></p>
+            <section class="panel probability-panel" aria-labelledby="probability-title">
+                <header class="panel-heading">
+                    <h2 id="probability-title">Win probability</h2>
+                </header>
+                <div class="probability-summary">
+                    <ul id="probability-headline" aria-label="Chances at the displayed position"></ul>
+                    <span id="probability-change"></span>
+                </div>
+                <svg id="probability-chart" role="slider" tabindex="0" aria-label="Game position by ply"
+                    aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"
+                    hidden></svg>
+                <p id="probability-detail"></p>
+            </section>
+            <section class="panel moves-panel" aria-labelledby="moves-title">
+                <header class="panel-heading">
+                    <h2 id="moves-title">Moves</h2>
+                    <span id="move-count"></span>
+                </header>
+                <p id="empty-record">Moves appear here as you play.</p>
+                <ol id="record" aria-label="Game record" hidden></ol>
+            </section>
             <section class="panel players-panel" aria-labelledby="players-title">
                 <header class="panel-heading">
                     <h2 id="players-title">Players</h2>
                 </header>
                 <ul id="seats"></ul>
-            </section>
-            <section class="panel probability-panel" aria-labelledby="probability-title">
-                <header class="panel-heading">
-                    <h2 id="probability-title">Win probability</h2>
-                    <span id="probability-headline"></span>
-                </header>
-                <svg id="probability-chart" role="slider" tabindex="0" aria-label="Game position by ply"
-                    aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"
-                    viewBox="0 0 308 134" hidden></svg>
-                <ul id="probability-legend" aria-label="Chart legend" hidden></ul>
-                <p id="probability-detail"></p>
             </section>
             <section class="panel analysis-panel" id="analysis-panel"
                 aria-labelledby="analysis-title" hidden>
@@ -91,14 +104,6 @@
                     <div><dt>Evaluation</dt><dd id="score"></dd></div>
                     <div class="pv"><dt>Principal variation</dt><dd id="pv"></dd></div>
                 </dl>
-            </section>
-            <section class="panel moves-panel" aria-labelledby="moves-title">
-                <header class="panel-heading">
-                    <h2 id="moves-title">Moves</h2>
-                    <span id="move-count"></span>
-                </header>
-                <p id="empty-record">Moves appear here as you play.</p>
-                <ol id="record" aria-label="Game record" hidden></ol>
             </section>
         </aside>
     </main>

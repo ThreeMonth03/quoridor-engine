@@ -104,25 +104,15 @@ export function shownProbabilities(analysis, ply, pending) {
         ?.win_probability;
 }
 
-function lastChange(analysis, ply, names) {
+export function probabilityChange(analysis, ply, names, pending) {
     const [previous, current] = [ply - 1, ply].map(
         (index) => analysis[index]?.win_probability,
     );
-    if (!current) return " (analysing)";
+    if (!current) return pending ? "Analysing" : "";
     if (!previous) return "";
     const seat = names.length === 2 ? 0 : (ply - 1) % names.length;
     const delta = Math.round(100 * (current[seat] - previous[seat]));
     const signed = delta > 0 ? `+${delta}` : String(delta);
     const mover = names.length === 2 ? "" : `${names[seat]} `;
-    return ` (${mover}${signed} on the last move)`;
-}
-
-export function probabilityHeadline(analysis, ply, names, pending = false) {
-    const values = shownProbabilities(analysis, ply, pending);
-    if (!values) return "Unavailable";
-    const shown = names.length === 2 ? names.slice(0, 1) : names;
-    const shares = shown.map(
-        (name, seat) => `${name} ${percent(values[seat])}`,
-    );
-    return shares.join(" / ") + lastChange(analysis, ply, names);
+    return `${mover}${signed} pp on the last move`;
 }

@@ -1,14 +1,15 @@
 import {
     mistake,
     percent,
-    probabilityHeadline,
+    probabilityChange,
     shownProbabilities,
 } from "./replay.mjs";
 
-const left = 38;
-const right = 295;
-const chartX = (ply, last) => left + ((right - left) * ply) / Math.max(last, 1);
-const chartY = (probability) => 108 - 96 * probability;
+const left = 47;
+const top = 15;
+const bottom = 123;
+const height = 156;
+const chartY = (probability) => bottom - (bottom - top) * probability;
 
 function recommendation(mark) {
     return `${mark.symbol} Best was ${mark.better} (${percent(mark.previous)})`;
@@ -60,7 +61,7 @@ export function createAnalysis(view, window, selectPly) {
     }
 
     const bar = $("probability-bar");
-    const legend = $("probability-legend");
+    const headline = $("probability-headline");
     const list = $("record");
     let series = [];
     let marks = [];
@@ -72,9 +73,18 @@ export function createAnalysis(view, window, selectPly) {
     let fallback;
     let chartKey;
     let barKey;
+    let headlineKey;
     let gameId;
     let rows = [];
     let selectedLine;
+    let markLayer;
+    let markedPly;
+    let points = [];
+    let width = 340;
+
+    const right = () => width - (names.length === 4 ? 60 : 17);
+    const chartX = (ply) =>
+        left + ((right() - left) * ply) / Math.max(record.length, 1);
 
     function plyDetail(ply) {
         const action = ply ? record[ply - 1] : "Start";
@@ -101,6 +111,7 @@ export function createAnalysis(view, window, selectPly) {
             (active !== record.length || chart === window.document.activeElement
                 ? active
                 : undefined);
+        drawMarks(shown);
         showText(
             "probability-detail",
             shown === undefined ? fallback : plyDetail(shown),
@@ -113,7 +124,7 @@ export function createAnalysis(view, window, selectPly) {
             const reference = probability === 0.5 && names.length === 2;
             svg(chart, "line", {
                 x1: left,
-                x2: right,
+                x2: right(),
                 y1: y,
                 y2: y,
                 class: reference ? "probability-reference" : "probability-grid",
@@ -125,28 +136,27 @@ export function createAnalysis(view, window, selectPly) {
                 percent(probability),
             );
         }
-        svg(chart, "text", { x: left, y: 128, "text-anchor": "middle" }, "0");
+        svg(chart, "text", { x: left, y: 142, "text-anchor": "middle" }, "0");
         if (last)
             svg(
                 chart,
                 "text",
-                { x: right, y: 128, "text-anchor": "end" },
+                { x: right(), y: 142, "text-anchor": "middle" },
                 last,
             );
         svg(
             chart,
             "text",
-            { x: (left + right) / 2, y: 128, "text-anchor": "middle" },
+            { x: (left + right()) / 2, y: 142, "text-anchor": "middle" },
             "Ply",
         );
     }
 
-    function drawSeries(points, seat, name) {
+    function drawSeries(name, seat) {
         const color = name.toLowerCase();
-        const x = (ply) => chartX(ply, record.length);
         const path = points.map(({ ply, win_probability: values }, index) => {
             const connect = points[index - 1]?.ply === ply - 1;
-            return `${connect ? "L" : "M"} ${x(ply)} ${chartY(values[seat])}`;
+            return `${connect ? "L" : "M"} ${chartX(ply)} ${chartY(values[seat])}`;
         });
         svg(chart, "path", {
             d: path.join(" "),
@@ -154,7 +164,7 @@ export function createAnalysis(view, window, selectPly) {
         });
         for (const { ply, win_probability: values } of points) {
             svg(chart, "circle", {
-                cx: x(ply),
+                cx: chartX(ply),
                 cy: chartY(values[seat]),
                 r: 2.5,
                 class: `probability-point ${color}`,
@@ -162,26 +172,76 @@ export function createAnalysis(view, window, selectPly) {
         }
     }
 
-    function drawMarks(last) {
-        marks.forEach((mark, ply) => {
-            if (!mark) return;
-            const marker = svg(
+    function drawLabels() {
+        const { ply, win_probability: values } = points.at(-1);
+        const x = chartX(ply);
+        const gap = 16;
+        const labels = names
+            .map((name, seat) => ({ name, y: chartY(values[seat]) }))
+            .sort((first, second) => first.y - second.y);
+        let next = bottom;
+        for (let index = labels.length - 1; index >= 0; index--) {
+            const { name, y } = labels[index];
+            const labelY = Math.min(next, Math.max(y, top + index * gap));
+            next = labelY - gap;
+            const color = name.toLowerCase();
+            svg(chart, "line", {
+                x1: x,
+                x2: x + 12,
+                y1: y,
+                y2: labelY,
+                class: `probability-leader ${color}`,
+            });
+            svg(
                 chart,
                 "text",
                 {
-                    x: chartX(ply, last),
-                    y: 117,
+                    x: x + 15,
+                    y: labelY,
+                    class: `probability-label ${color}`,
+                },
+                name,
+            );
+        }
+    }
+
+    function drawMarks(highlight) {
+        if (!markLayer || highlight === markedPly) return;
+        markedPly = highlight;
+        markLayer.replaceChildren();
+        const occupied = [];
+        function drawMark(mark, ply) {
+            if (!mark) return;
+            const seat = names.length === 2 ? 0 : (ply - 1) % names.length;
+            const x = chartX(ply);
+            const y = chartY(series[ply].win_probability[seat]);
+            if (
+                occupied.some(
+                    ([otherX, otherY]) =>
+                        Math.abs(x - otherX) < 18 && Math.abs(y - otherY) < 15,
+                )
+            )
+                return;
+            occupied.push([x, y]);
+            const marker = svg(
+                markLayer,
+                "text",
+                {
+                    x,
+                    y,
                     class: "probability-mark",
                     "text-anchor": "middle",
                 },
                 mark.symbol,
             );
             svg(marker, "title", {}, recommendation(mark));
-        });
+        }
+        drawMark(marks[highlight], highlight);
+        marks.forEach(drawMark);
     }
 
     function syncChart() {
-        const x = chartX(active, record.length);
+        const x = chartX(active);
         selectedLine?.setAttribute("x1", x);
         selectedLine?.setAttribute("x2", x);
         selectedLine?.toggleAttribute("hidden", active === record.length);
@@ -189,34 +249,60 @@ export function createAnalysis(view, window, selectPly) {
         updateDetail();
     }
 
-    function drawChart(points) {
+    function drawChart() {
         const last = record.length;
         chart.toggleAttribute("hidden", !last && !points.length);
+        width = chart.clientWidth || width;
+        chart.setAttribute("viewBox", `0 0 ${width} ${height}`);
         chart.setAttribute("aria-valuemax", last);
-        legend.hidden = !points.length;
         chart.replaceChildren();
-        legend.replaceChildren();
         drawAxes(last);
         if (points.length) {
             const shown = names.length === 2 ? names.slice(0, 1) : names;
-            shown.forEach((name, seat) => {
-                drawSeries(points, seat, name);
-                legend.append(html("li", name, name.toLowerCase()));
-            });
+            shown.forEach(drawSeries);
+            if (names.length === 4) drawLabels();
         }
         selectedLine = svg(chart, "line", {
-            y1: 7,
-            y2: 120,
+            y1: top,
+            y2: bottom,
             class: "probability-selection",
         });
-        drawMarks(last);
+        markLayer = svg(chart, "g", { class: "probability-marks" });
+        markedPly = null;
         svg(chart, "rect", {
             x: left - 4,
             y: 0,
-            width: right - left + 8,
-            height: 123,
+            width: right() - left + 8,
+            height,
             class: "probability-target",
         });
+    }
+
+    new window.ResizeObserver(() => {
+        if (!chart.hasAttribute("hidden") && chart.clientWidth !== width) {
+            drawChart();
+            syncChart();
+        }
+    }).observe(chart);
+
+    function updateSummary(values, pending) {
+        const shown = names.length === 2 ? names.slice(0, 1) : names;
+        const key = JSON.stringify([shown, values]);
+        if (key !== headlineKey) {
+            headlineKey = key;
+            headline.replaceChildren();
+            if (!values) headline.append(html("li", "Unavailable"));
+            else
+                shown.forEach((name, seat) => {
+                    const label = html("li", `${name} `, name.toLowerCase());
+                    label.append(html("strong", percent(values[seat])));
+                    headline.append(label);
+                });
+        }
+        showText(
+            "probability-change",
+            probabilityChange(series, active, names, pending),
+        );
     }
 
     function updateBar(values) {
@@ -257,11 +343,11 @@ export function createAnalysis(view, window, selectPly) {
 
     function scrollToMove(row) {
         if (!row) return;
-        const top = row.offsetTop;
-        const bottom = top + row.offsetHeight;
-        if (top < list.scrollTop) list.scrollTop = top;
-        else if (bottom > list.scrollTop + list.clientHeight)
-            list.scrollTop = bottom - list.clientHeight;
+        const start = row.offsetTop;
+        const end = start + row.offsetHeight;
+        if (start < list.scrollTop) list.scrollTop = start;
+        else if (end > list.scrollTop + list.clientHeight)
+            list.scrollTop = end - list.clientHeight;
     }
 
     function updateRecord(previousPly) {
@@ -309,20 +395,18 @@ export function createAnalysis(view, window, selectPly) {
                 ),
             );
             marks.unshift(null);
-            const points = series.filter((entry) => entry?.win_probability);
-            drawChart(points);
+            points = series.filter((entry) => entry?.win_probability);
+            drawChart();
         }
         if (hover > record.length) hover = undefined;
         fallback = chartStatus(
             game.analysis_error,
             game.analysis_pending,
-            series.some((entry) => entry?.win_probability),
+            points.length > 0,
         );
-        showText(
-            "probability-headline",
-            probabilityHeadline(series, active, names, pending),
-        );
-        updateBar(shownProbabilities(series, active, pending));
+        const values = shownProbabilities(series, active, pending);
+        updateSummary(values, pending);
+        updateBar(values);
         updateRecord(previousPly);
         syncChart();
         updateAnalysis(game, names);
@@ -331,7 +415,7 @@ export function createAnalysis(view, window, selectPly) {
     function pointerPly(event) {
         const point = new window.DOMPoint(event.clientX, event.clientY);
         const { x } = point.matrixTransform(chart.getScreenCTM().inverse());
-        const ply = Math.round(((x - left) * record.length) / (right - left));
+        const ply = Math.round(((x - left) * record.length) / (right() - left));
         return Math.max(0, Math.min(record.length, ply));
     }
 
