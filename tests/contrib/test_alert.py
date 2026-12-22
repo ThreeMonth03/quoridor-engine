@@ -79,6 +79,7 @@ class FakeGitHub(alert.GitHub):
             self.issues[number - 1]["state_reason"] = data["state_reason"]
         else:
             raise AssertionError((method, path))
+        return None
 
     def _get(self, path: str) -> object:
         url = urlsplit(path)

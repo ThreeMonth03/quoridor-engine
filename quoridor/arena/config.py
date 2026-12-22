@@ -43,7 +43,7 @@ class ArenaConfig:
 
 def _table(value, keys: str) -> dict:
     if not isinstance(value, dict):
-        raise ValueError("Expected a TOML table")
+        raise TypeError("Expected a TOML table")
     unknown = value.keys() - keys.split()
     if unknown:
         raise ValueError(f"Unknown configuration fields: {sorted(unknown)}")

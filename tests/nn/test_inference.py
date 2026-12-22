@@ -87,7 +87,7 @@ def test_folded_network_matches_eval_policy_and_value(
 
 
 def test_cpu_checkpoint_uses_buckets_without_compiling(network, monkeypatch):
-    def unexpected_compile(*args, **kwargs):
+    def unexpected_compile(*_args, **_kwargs):
         pytest.fail("CPU inference called torch.compile")
 
     monkeypatch.setattr(torch, "compile", unexpected_compile)

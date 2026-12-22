@@ -126,8 +126,8 @@ def reference_features(canonical: rules.State):
         [(offset, 0) for offset in range(size)],
         [(0, offset) for offset in range(size)],
     )
-    for seat, (x, y) in enumerate(canonical.pawns):
-        result[seat, y, x] = 1
+    for seat, (pawn_x, pawn_y) in enumerate(canonical.pawns):
+        result[seat, pawn_y, pawn_x] = 1
         result[10 + seat] = canonical.walls_left[seat] / 10
         plane = result[6 + seat]
         plane.fill(-1)

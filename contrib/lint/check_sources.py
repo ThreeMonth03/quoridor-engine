@@ -1,8 +1,9 @@
-"""Check lint coverage and run the C++ and JavaScript tools."""
+"""Check source coverage and suppressions, and run lint tools."""
 
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -14,6 +15,19 @@ _CPP_HEADERS = {".h", ".hh", ".hpp", ".hxx", ".inl", ".ipp", ".tpp"}
 _JS = {".js", ".cjs", ".mjs"}
 _SOURCE_SUFFIXES = _CPP_UNITS | _CPP_HEADERS | _JS | {".py", ".pyi"}
 _LINT_DIR = Path("contrib/lint")
+# Split directive names so the checker can scan its own source.
+_SUPPRESSIONS = re.compile(
+    r"""\b(?:
+        (?:(?:ruff|flake8):\s*)?no[q]a
+        | (?:type|pyright|basedpyright):\s*igno[r]e
+        | NOL[I]NT(?:NEXTLINE|BEGIN|END)?
+        | eslint-disabl[e](?:-next-line|-line)?
+        | prettier-ignor[e]
+        | clang-format\s+of[f]
+        | (?P<coverage>pragma:\s*no\s+cove[r])
+    )\b""",
+    re.VERBOSE | re.IGNORECASE,
+)
 
 
 def git_files(*options: str) -> set[Path]:
@@ -48,13 +62,37 @@ def check_missing(paths: set[Path], message: str) -> int:
     return int(bool(paths))
 
 
-def check_coverage(paths: set[Path], ruff: str) -> int:
-    """Compare the tracked source files with the lint inputs."""
-    tracked = {
+def tracked_source_files() -> set[Path]:
+    """Select the tracked C++, Python, and JavaScript sources."""
+    return {
         path
         for path in git_files("--cached")
         if path.suffix in _SOURCE_SUFFIXES
     }
+
+
+def check_suppressions() -> int:
+    """Report suppressed checks in tracked source files."""
+    failed = 0
+    for path in sorted(tracked_source_files()):
+        with path.open(encoding="utf-8") as source:
+            for number, line in enumerate(source, 1):
+                for match in _SUPPRESSIONS.finditer(line):
+                    fix = (
+                        "test the uncovered code"
+                        if match["coverage"]
+                        else "fix the issue reported by the tool"
+                    )
+                    print(
+                        f"{path}:{number}: remove {match[0]!r} and {fix}",
+                        file=sys.stderr,
+                    )
+                    failed = 1
+    return failed
+
+
+def check_coverage(paths: set[Path], ruff: str) -> int:
+    """Compare the tracked source files with the lint inputs."""
     output = subprocess.check_output(
         [ruff, "check", "--show-files"], text=True
     )
@@ -63,7 +101,9 @@ def check_coverage(paths: set[Path], ruff: str) -> int:
         for path in output.splitlines()
     }
     covered = cpp_files(paths) | js_files(paths) | python
-    return check_missing(tracked - covered, "no linter covers this file")
+    return check_missing(
+        tracked_source_files() - covered, "no linter covers this file"
+    )
 
 
 def check_format(
@@ -142,7 +182,8 @@ def main() -> int:
     """Run a source check from the repository root."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "action", choices=["coverage", "lint", "format", "tidy"]
+        "action",
+        choices=["coverage", "suppressions", "lint", "format", "tidy"],
     )
     parser.add_argument("--ruff", default="ruff")
     parser.add_argument("--clang-format", default="clang-format")
@@ -150,6 +191,8 @@ def main() -> int:
     parser.add_argument("--node", default="node")
     args = parser.parse_args()
 
+    if args.action == "suppressions":
+        return check_suppressions()
     paths = git_files("--cached", "--others", "--exclude-standard")
     if args.action == "coverage":
         return check_coverage(paths, args.ruff)

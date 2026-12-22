@@ -37,6 +37,7 @@ class AutocastEvaluator:
     def __call__(
         self, features: np.ndarray, legal_mask: np.ndarray
     ) -> Evaluation:
+        del legal_mask
         inputs = feature_tensor(features, self.device)
         with torch.autocast(
             self.device.type,

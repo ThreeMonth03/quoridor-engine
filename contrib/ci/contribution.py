@@ -273,7 +273,7 @@ def validate_issue(body: str) -> list[str]:
 def _read_event(path: Path, kind: str | None) -> tuple[str, str]:
     event = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(event, dict):
-        raise ValueError("event must be a JSON object")
+        raise TypeError("event must be a JSON object")
     if kind is None:
         kinds = [name for name, key in EVENT_KEYS.items() if key in event]
         if len(kinds) != 1:
@@ -286,7 +286,7 @@ def _read_event(path: Path, kind: str | None) -> tuple[str, str]:
     if body is None:
         body = ""
     if not isinstance(body, str):
-        raise ValueError("description body must be a string or null")
+        raise TypeError("description body must be a string or null")
     return kind, body
 
 
@@ -304,7 +304,7 @@ def main() -> int:
     except (OSError, UnicodeError, json.JSONDecodeError, RecursionError):
         print("error: could not read a valid JSON event", file=sys.stderr)
         return 2
-    except ValueError as error:
+    except (TypeError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
 
