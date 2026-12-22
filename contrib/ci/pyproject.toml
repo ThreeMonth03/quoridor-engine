@@ -1,0 +1,5 @@
+# Settings for "uv pip compile" in this directory. Dependabot runs it without
+# our options, so they have to live in a file.
+[tool.uv.pip]
+# The PyTorch index also has old copies of other packages.
+index-strategy = "unsafe-best-match"
