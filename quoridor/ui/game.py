@@ -2,7 +2,7 @@
 
 from collections.abc import Sequence
 from contextlib import ExitStack, suppress
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from threading import Condition, Thread
 from uuid import uuid4
 
@@ -15,6 +15,7 @@ from quoridor.ui.probability import (
 )
 
 BASE_ENGINE_PLAYERS = ("search", "greedy", "random")
+ANALYSIS_LINES = 3
 
 
 class GameError(ValueError):
@@ -78,6 +79,38 @@ class Config:
 
 
 @dataclass(frozen=True)
+class Candidate:
+    """Describe one move and its principal variation."""
+
+    action: str
+    pv: tuple[str, ...]
+    win_probability: list[float] | None
+
+    @classmethod
+    def from_info(
+        cls,
+        action: str,
+        info: Info | None,
+        players: int,
+        seat: int,
+        *,
+        network: bool,
+    ) -> "Candidate":
+        """Use the returned move when a search has no matching PV."""
+        pv = (
+            info.pv
+            if info is not None and info.pv[:1] == (action,)
+            else (action,)
+        )
+        probabilities = (
+            seat_probabilities(players, seat, info, network=network)
+            if info is not None
+            else None
+        )
+        return cls(action, pv, probabilities)
+
+
+@dataclass(frozen=True)
 class Analysis:
     """Record a search or a known result at one position in the game."""
 
@@ -89,24 +122,47 @@ class Analysis:
     action: str | None = None
     pv: tuple[str, ...] = ()
     win_probability: list[float] | None = None
+    candidates: list[Candidate] = field(default_factory=list)
 
     @classmethod
     def from_search(
-        cls, ply: int, players: int, action: str, info: Info | None
+        cls,
+        ply: int,
+        players: int,
+        action: str,
+        lines: list[Info],
+        *,
+        network: bool,
     ) -> "Analysis":
         """Record the chosen action and the latest search information."""
         seat = ply % players
-        if info is None:
-            return cls(ply, seat=seat, action=action, pv=(action,))
+        info = lines[0] if lines else None
+        if info is not None and info.pv and info.pv[0] != action:
+            info = None
+        best = Candidate.from_info(
+            action, info, players, seat, network=network
+        )
+        candidates = [best]
+        seen = {action}
+        if info is not None and info.multipv == 1 and info.pv:
+            for line in lines[1:ANALYSIS_LINES]:
+                if line.pv and line.pv[0] not in seen:
+                    seen.add(line.pv[0])
+                    candidates.append(
+                        Candidate.from_info(
+                            line.pv[0], line, players, seat, network=network
+                        )
+                    )
         return cls(
             ply,
             seat=seat,
-            depth=info.depth,
-            score_type=info.score_type,
-            score=info.score,
+            depth=info.depth if info else None,
+            score_type=info.score_type if info else None,
+            score=info.score if info else None,
             action=action,
-            pv=info.pv if info.pv[:1] == (action,) else (action,),
-            win_probability=seat_probabilities(players, seat, info),
+            pv=best.pv,
+            win_probability=best.win_probability,
+            candidates=candidates,
         )
 
 
@@ -163,6 +219,7 @@ class Game:
                 for name, value in (
                     ("threads", analysis_threads),
                     ("hash", ANALYSIS_HASH_MB),
+                    ("multipv", ANALYSIS_LINES),
                 ):
                     if name in options:
                         option = options[name]
@@ -366,15 +423,23 @@ class Game:
         engine = self._analysis_engine
         assert engine is not None
         players = len(self._seats)
-        latest: Info | None = None
+        lines: list[Info] = []
 
         def publish(info: Info) -> None:
-            nonlocal latest
             with self._changed:
-                latest = info
+                lines[:] = [info]
                 self._analysis_searching = True
                 if not self._closed and self._analysis_obsolete(epoch):
                     self._interrupt_analysis()
+
+        def alternate(info: Info) -> None:
+            if (
+                lines
+                and lines[0].multipv == 1
+                and lines[0].depth == info.depth
+                and info.multipv == len(lines) + 1 <= ANALYSIS_LINES
+            ):
+                lines.append(info)
 
         try:
             engine.position(record)
@@ -386,11 +451,18 @@ class Game:
                 movetime=movetime,
                 timeout=5 + movetime / 1000,
                 on_info=publish,
+                on_variation=alternate,
             )
             with self._changed:
                 if not self._closed and not self._analysis_obsolete(epoch):
                     self._analysis.append(
-                        Analysis.from_search(ply, players, action, latest)
+                        Analysis.from_search(
+                            ply,
+                            players,
+                            action,
+                            lines,
+                            network=engine.identity.name == "quoridor-nn",
+                        )
                     )
         except QtpError as error:
             with self._changed:

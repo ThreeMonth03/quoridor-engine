@@ -193,7 +193,28 @@ py::list format_pv(const std::vector<Action> & actions, int size)
     return pv;
 }
 
-py::tuple search(const GameState & state, const py::function & evaluator, std::optional<int> simulations, std::optional<std::int64_t> time_ms, int batch_size, float c_puct, float fpu_reduction, std::optional<int> depth, const mcts::SearchStop * stop, const std::optional<py::function> & on_progress, std::int64_t progress_ms, float virtual_loss, int collision_limit, int batch_visit_divisor)
+py::list format_search_lines(const std::vector<mcts::SearchLine> & lines, const GameConfig & config)
+{
+    py::list result;
+    for (const auto & line : lines)
+    {
+        py::dict entry;
+        entry["pv"] = format_pv(line.pv, config.size);
+        entry["visits"] = line.visits;
+        if (line.value)
+        {
+            entry["value"] = py::array_t<float>(config.players, line.value->data());
+        }
+        else
+        {
+            entry["value"] = py::none();
+        }
+        result.append(entry);
+    }
+    return result;
+}
+
+py::tuple search(const GameState & state, const py::function & evaluator, std::optional<int> simulations, std::optional<std::int64_t> time_ms, int batch_size, float c_puct, float fpu_reduction, std::optional<int> depth, const mcts::SearchStop * stop, const std::optional<py::function> & on_progress, std::int64_t progress_ms, float virtual_loss, int collision_limit, int batch_visit_divisor, int lines)
 {
     const GameState snapshot = state;
     const mcts::SearchLimits limits{
@@ -203,6 +224,7 @@ py::tuple search(const GameState & state, const py::function & evaluator, std::o
         .depth = depth.value_or(0),
         .stop = stop,
         .progress_interval = std::chrono::milliseconds(progress_ms),
+        .lines = lines,
     };
     if ((simulations && *simulations < 1) || (time_ms && *time_ms < 1) || (depth && *depth < 1))
     {
@@ -222,6 +244,10 @@ py::tuple search(const GameState & state, const py::function & evaluator, std::o
             info["value"] = py::array_t<float>(config.players, progress.root_value.data());
             info["pv"] = format_pv(progress.pv, config.size);
             info["time_ms"] = progress.time.count();
+            if (lines > 0)
+            {
+                info["lines"] = format_search_lines(progress.lines, config);
+            }
             (*on_progress)(info);
         };
     }
@@ -304,7 +330,7 @@ void wrap_mcts(py::module_ & module)
         .def("clear", &mcts::SearchStop::clear)
         .def("is_set", &mcts::SearchStop::is_set);
 
-    module.def("search", &search, py::arg("state"), py::arg("evaluator"), py::kw_only(), py::arg("simulations") = py::none(), py::arg("time_ms") = py::none(), py::arg("batch_size") = 8, py::arg("c_puct") = 1.5F, py::arg("fpu_reduction") = 0.25F, py::arg("depth") = py::none(), py::arg("stop") = py::none(), py::arg("on_progress") = py::none(), py::arg("progress_ms") = 100, py::arg("virtual_loss") = 1.0F, py::arg("collision_limit") = -1, py::arg("batch_visit_divisor") = 0, "Search a position using a batched evaluator and return the action, visits, values, and principal variation.");
+    module.def("search", &search, py::arg("state"), py::arg("evaluator"), py::kw_only(), py::arg("simulations") = py::none(), py::arg("time_ms") = py::none(), py::arg("batch_size") = 8, py::arg("c_puct") = 1.5F, py::arg("fpu_reduction") = 0.25F, py::arg("depth") = py::none(), py::arg("stop") = py::none(), py::arg("on_progress") = py::none(), py::arg("progress_ms") = 100, py::arg("virtual_loss") = 1.0F, py::arg("collision_limit") = -1, py::arg("batch_visit_divisor") = 0, py::arg("lines") = 0, "Search a position using a batched evaluator and return the action, visits, values, and principal variation.");
 }
 
 } /* end namespace quoridor::detail */

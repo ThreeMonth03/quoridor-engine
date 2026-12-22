@@ -54,6 +54,8 @@ struct SearchLimits
     int depth = 0;
     const SearchStop * stop = nullptr;
     std::chrono::milliseconds progress_interval{100};
+    // Report this many root moves. More than one gives each a minimum share of the visits.
+    int lines = 0;
 }; /* end struct SearchLimits */
 
 struct EvaluationBatch
@@ -75,6 +77,13 @@ struct SearchResult
     std::vector<Action> pv;
 }; /* end struct SearchResult */
 
+struct SearchLine
+{
+    std::vector<Action> pv;
+    std::optional<seat_values_type> value;
+    int visits;
+}; /* end struct SearchLine */
+
 struct SearchProgress
 {
     int depth;
@@ -82,6 +91,7 @@ struct SearchProgress
     seat_values_type root_value;
     std::vector<Action> pv;
     std::chrono::milliseconds time;
+    std::vector<SearchLine> lines{};
 }; /* end struct SearchProgress */
 
 using progress_callback_type = std::function<void(const SearchProgress &)>;

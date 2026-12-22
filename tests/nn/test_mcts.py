@@ -695,10 +695,18 @@ def test_preset_stop_returns_the_highest_prior_legal_action():
         logits[0, state.action_index("c2")] = 100
         return logits, values
 
-    action, counts, _, pv = _core.search(state, evaluator, stop=stop)
+    reports = []
+    action, counts, _, pv = _core.search(
+        state,
+        evaluator,
+        stop=stop,
+        lines=3,
+        on_progress=reports.append,
+    )
     assert action == "c2"
     assert not counts.any()
     assert pv == [action]
+    assert reports[-1]["lines"] == [{"visits": 0, "pv": pv, "value": None}]
 
 
 def test_search_progress_respects_cadence_and_reports_the_final_result():
@@ -728,3 +736,70 @@ def test_search_progress_respects_cadence_and_reports_the_final_result():
     assert reports[-1]["pv"] == pv
     np.testing.assert_array_equal(reports[-1]["value"], values)
     assert all(report["depth"] >= len(report["pv"]) for report in reports)
+
+
+def test_search_lines_report_child_values_best_first():
+    state = _core.GameState(5, 2, 1)
+    favored = state.action_index("c2")
+    reports = []
+
+    def evaluator(features, mask):
+        logits, values = uniform(features, mask)
+        logits[:, favored] += 1
+        # A pawn off its starting row receives a higher value.
+        favored_seat = features[:, :2, 1:-1, :].sum(axis=(2, 3))
+        values[:, :2] = (favored_seat + 1) / (
+            favored_seat.sum(axis=1, keepdims=True) + 2
+        )
+        values[:, 4] = 0
+        return logits, values
+
+    action, counts, root_value, pv = _core.search(
+        state,
+        evaluator,
+        simulations=400,
+        lines=3,
+        on_progress=reports.append,
+    )
+    lines = reports[-1]["lines"]
+    assert len(lines) == 3
+    assert lines[0]["pv"] == pv and lines[0]["pv"][0] == action
+    assert lines[0]["visits"] == counts.max()
+    assert lines[1]["value"][0] >= lines[2]["value"][0]
+    for line in lines:
+        assert line["visits"] >= 400 // 16
+        assert line["visits"] == counts[state.action_index(line["pv"][0])]
+    assert any(not np.array_equal(line["value"], root_value) for line in lines)
+
+
+@pytest.mark.parametrize("batch_size", [1, 64])
+def test_search_lines_visit_moves_that_a_confident_policy_ignores(batch_size):
+    state = _core.GameState(5, 2, 1)
+    favored = state.action_index("c2")
+
+    def evaluator(features, mask):
+        logits, values = uniform(features, mask)
+        logits[:, favored] += 20
+        return logits, values
+
+    def lines_of(count):
+        reports = []
+        action, counts, _, _ = _core.search(
+            state,
+            evaluator,
+            simulations=640,
+            batch_size=batch_size,
+            collision_limit=8,
+            batch_visit_divisor=32,
+            lines=count,
+            on_progress=reports.append,
+        )
+        assert action == "c2"
+        assert counts.sum() == 640
+        return [line["visits"] for line in reports[-1]["lines"]]
+
+    assert len(lines_of(1)) == 1
+    visits = lines_of(3)
+    assert len(visits) == 3
+    assert visits[0] >= 640 * 13 // 16
+    assert min(visits) >= 640 // 16 - 8

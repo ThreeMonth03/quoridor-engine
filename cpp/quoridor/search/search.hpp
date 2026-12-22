@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 
 namespace quoridor
 {
@@ -22,6 +23,7 @@ class TranspositionTable;
 inline constexpr int SEARCH_MATE_SCORE = 30000;
 inline constexpr int SEARCH_MATE_THRESHOLD = 29000;
 inline constexpr unsigned SEARCH_MAX_THREADS = 64;
+inline constexpr unsigned SEARCH_MAX_MULTIPV = 5;
 
 struct SearchLimits
 {
@@ -29,6 +31,9 @@ struct SearchLimits
     std::uint64_t nodes = 0;
     std::chrono::milliseconds movetime{0};
     unsigned threads = 1;
+    unsigned multipv = 1;
+    // If set, search only this legal move at the root.
+    std::optional<Action> root_move = std::nullopt;
 }; /* end struct SearchLimits */
 
 struct SearchInfo
@@ -38,6 +43,7 @@ struct SearchInfo
     std::uint64_t nodes = 0;
     std::chrono::milliseconds time{0};
     ActionList pv;
+    unsigned multipv = 0;
 }; /* end struct SearchInfo */
 
 class Searcher
@@ -50,7 +56,8 @@ public:
     Searcher & operator=(Searcher &&) noexcept;
     ~Searcher();
 
-    // Search a live position, reporting each completed depth. Zero leaves a limit unset.
+    // Search a live position and report all lines of each completed depth in rank order.
+    // Zero leaves a depth, node, or time limit unset.
     // If no depth completes, return a legal move chosen by the root move ordering.
     Action search(const GameState & state,
                   const SearchLimits & limits,

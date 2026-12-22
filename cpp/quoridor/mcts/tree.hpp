@@ -49,6 +49,9 @@ public:
     SearchResult result() const;
     seat_values_type root_value() const;
     std::vector<Action> principal_variation() const;
+    // Give each of the likeliest root moves a minimum share of the visits.
+    void widen_root(int count);
+    std::vector<SearchLine> ranked_lines(int count) const;
     void write_policy(std::span<float> policy) const;
 
 private:
@@ -104,7 +107,10 @@ private:
     void change_pending(int node, int delta);
     void backup(int node, const seat_values_type & values, bool pending);
     int select_edge(int node, int player, bool allow_collisions) const;
+    int select_wide_edge(bool allow_collisions) const;
     int most_visited(int node) const;
+    bool preferred_edge(const Edge & first, const Edge & second) const;
+    std::vector<Action> principal_variation(int root_edge) const;
     int visits(const Edge & edge) const;
     void start_gumbel(GumbelRoot & root, std::span<const float> logits, float maximum);
     void schedule_gumbel_phase(GumbelRoot & root) const;
@@ -120,6 +126,7 @@ private:
     RaceCache * m_races;
     std::vector<Node> m_nodes;
     std::vector<Edge> m_edges;
+    std::vector<int> m_wide_edges;
     seat_values_type m_root_evaluation{};
     std::mt19937_64 * m_noise_rng = nullptr;
     std::optional<GumbelRoot> m_gumbel;

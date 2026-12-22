@@ -1,4 +1,4 @@
-import { createAnalysis } from "./analysis.mjs";
+import { createAnalysis, createRecommendations } from "./analysis.mjs";
 import { createBoard } from "./board.mjs";
 import { createView } from "./dom.mjs";
 import { rebuildPosition, seatOrders } from "./replay.mjs";
@@ -64,6 +64,7 @@ export function start(window) {
     const { $, showText, showError } = view;
     const board = createBoard(view, window, move);
     const analysis = createAnalysis(view, window, selectPly);
+    const recommendations = createRecommendations(view, drawHints);
     const setup = createSetup(view, window, submit, () => busy);
     let game;
     let selectedPly = null;
@@ -72,6 +73,7 @@ export function start(window) {
     let pollTimer;
     let boardKey;
     let position;
+    let hintEntry;
 
     function humanTurn() {
         return (
@@ -120,19 +122,38 @@ export function start(window) {
         board.updateHint(hint, busy);
     }
 
+    function bestMoveHint(ply) {
+        if (!$("show-best-move").checked) return null;
+        const entry = game.analysis[ply];
+        if (selectedPly !== null) return entry;
+        return humanTurn() && game.legal.includes(entry?.action) ? entry : null;
+    }
+
     function updateHints() {
         if (!position) return;
-        const past = selectedPly !== null;
         const ply = selectedPly ?? game.record.length;
-        const entry = game.analysis[ply];
-        const show =
-            $("show-best-move").checked &&
-            entry?.action &&
-            (past || (humanTurn() && game.legal.includes(entry.action)));
+        hintEntry = bestMoveHint(ply);
+        recommendations.update(
+            game.seats[position.to_move]?.kind === "human" ? hintEntry : null,
+            game.record[ply],
+            position.to_move,
+            boardKey,
+        );
+        drawHints();
+    }
+
+    function drawHints() {
+        const ply = selectedPly ?? game.record.length;
+        const candidate = recommendations.selected() ?? hintEntry;
+        const label =
+            candidate?.action === game.analysis[ply]?.action
+                ? "Best move"
+                : "Recommended move";
         board.drawBestMove(
-            show ? entry : null,
-            past ? game.record[ply] : undefined,
+            candidate,
+            game.record[ply],
             seatOrders[position.players],
+            label,
         );
     }
 

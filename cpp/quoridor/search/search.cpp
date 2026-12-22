@@ -283,6 +283,8 @@ private:
     int search_two(const GameState & state, hash_type key, int ply, int depth, int alpha, int beta);
     int search_four(const GameState & state, int ply, int depth, int alpha, int beta);
     int search_iteration(int depth, int previous_score);
+    Action run_ranked(const std::function<void(const SearchInfo &)> & on_info);
+    bool rank_iteration(int depth, std::span<SearchInfo> lines, const MoveList & root_moves);
 
     const GameState & m_root;
     const SearchLimits & m_limits;
@@ -292,6 +294,7 @@ private:
     unsigned m_worker;
     std::stop_token m_stop_worker;
     MoveList m_root_moves{};
+    bool m_ranked;
     hash_type m_root_key = 0;
     std::uint64_t m_nodes = 0;
     bool m_aborted = false;
@@ -316,9 +319,20 @@ SearchSession::SearchSession(const GameState & state,
     , m_table(table)
     , m_worker(worker)
     , m_stop_worker(std::move(stop_worker))
+    , m_ranked(limits.multipv > 1 || limits.root_move.has_value())
 {
     m_killers.fill({PASS_SQUARE, PASS_SQUARE});
     m_root_moves = order_moves(state, true, m_history, m_killers[0]);
+    if (limits.root_move)
+    {
+        if (!state.is_legal(*limits.root_move))
+        {
+            throw std::invalid_argument("illegal root move");
+        }
+        promote_move(m_root_moves, *limits.root_move);
+        m_root_moves.size = 1;
+        m_root_moves.preferred = 1;
+    }
     if (m_worker != 0)
     {
         // Keep the order of tactical groups and vary ties across helpers.
@@ -454,12 +468,13 @@ int SearchSession::search_two(const GameState & state, hash_type key, int ply, i
 
     const int original_alpha = alpha;
     const auto hash = table_key(state, key);
-    const auto entry = m_table.find(hash);
+    // The legal root subset changes between ranks, so its scores cannot share an entry.
+    const auto entry = m_ranked && ply == 0 ? std::nullopt : m_table.find(hash);
     std::optional<Action> tt_move;
     if (entry)
     {
         tt_move = entry->action;
-        if (entry->generation == m_table.generation() && entry->depth >= depth)
+        if (entry->generation == m_table.generation() && (m_ranked ? entry->depth == depth : entry->depth >= depth))
         {
             const bool null_window = beta == alpha + 1;
             const int score = score_from_table(entry->score, ply);
@@ -468,7 +483,7 @@ int SearchSession::search_two(const GameState & state, hash_type key, int ply, i
                 m_pv[0].push_back(entry->action);
                 return score;
             }
-            if ((entry->bound == Bound::EXACT && (null_window || (m_table.shared() && ply > 0))) ||
+            if ((entry->bound == Bound::EXACT && (null_window || (!m_ranked && m_table.shared() && ply > 0))) ||
                 (null_window && entry->bound == Bound::LOWER && score >= beta) ||
                 (null_window && entry->bound == Bound::UPPER && score <= alpha))
             {
@@ -548,14 +563,15 @@ int SearchSession::search_two(const GameState & state, hash_type key, int ply, i
         }
         for (std::size_t index = tried_tt_move ? 1 : 0; index < moves.size; ++index)
         {
+            // Ranked searches compare scores at a common horizon, without quiet wall pruning.
             // If the preferred set appears to lose, verify every possible defence.
-            if (index == moves.preferred && best > -SEARCH_MATE_THRESHOLD)
+            if (!m_ranked && index == moves.preferred && best > -SEARCH_MATE_THRESHOLD)
             {
                 break;
             }
             const auto & move = moves.moves[index];
             int reduction = 0;
-            if (depth >= 3 && index >= 6 && best > -SEARCH_MATE_THRESHOLD && move.quiet_wall)
+            if (!m_ranked && depth >= 3 && index >= 6 && best > -SEARCH_MATE_THRESHOLD && move.quiet_wall)
             {
                 // A late wall that neither slows a shortest route nor affects a
                 // nearby pawn gets a full-depth search only if it raises alpha.
@@ -572,7 +588,7 @@ int SearchSession::search_two(const GameState & state, hash_type key, int ply, i
         return 0;
     }
     // The root has the same repetition history for every worker this turn.
-    if (!m_repeated[ply] || (ply == 0 && m_table.shared()))
+    if (!(m_ranked && ply == 0) && (!m_repeated[ply] || (ply == 0 && m_table.shared())))
     {
         const auto bound = best >= beta ? Bound::LOWER : (best <= original_alpha ? Bound::UPPER : Bound::EXACT);
         m_table.store(hash, best_move, score_for_table(best, ply), depth, bound);
@@ -651,6 +667,10 @@ int SearchSession::search_iteration(int depth, int previous_score)
 Action SearchSession::run(const std::function<void(const SearchInfo &)> & on_info)
 {
     assert(m_root_moves.size != 0);
+    if (m_ranked && m_worker == 0)
+    {
+        return run_ranked(on_info);
+    }
     Action best = m_root_moves.moves.front().action;
     const int cap = m_root.config().players == MAX_PLAYERS ? 3 : MAX_DEPTH;
     const int max_depth = m_limits.depth > 0 ? std::min(m_limits.depth, cap) : cap;
@@ -697,6 +717,74 @@ Action SearchSession::run(const std::function<void(const SearchInfo &)> & on_inf
     return best;
 }
 
+bool SearchSession::rank_iteration(int depth, std::span<SearchInfo> lines, const MoveList & root_moves)
+{
+    m_root_moves = root_moves;
+    for (auto & line : lines)
+    {
+        if (!line.pv.empty())
+        {
+            promote_move(m_root_moves, line.pv[0]);
+        }
+        const int score = m_root.config().players == 2
+                              ? search_two(m_root, m_root_key, 0, depth, -INFINITY_SCORE, INFINITY_SCORE)
+                              : search_four(m_root, 0, depth, -INFINITY_SCORE, INFINITY_SCORE);
+        if (m_aborted)
+        {
+            return false;
+        }
+        line.depth = depth;
+        line.score = score;
+        line.pv = m_pv[0];
+        // Move the selected action to the front and remove it from this pass.
+        promote_move(m_root_moves, line.pv[0]);
+        auto moves = std::span(m_root_moves.moves).first(m_root_moves.size);
+        std::ranges::rotate(moves, moves.begin() + 1);
+        --m_root_moves.size;
+        --m_root_moves.preferred;
+    }
+    return true;
+}
+
+Action SearchSession::run_ranked(const std::function<void(const SearchInfo &)> & on_info)
+{
+    const MoveList root_moves = m_root_moves;
+    Action best = root_moves.moves.front().action;
+    const int cap = m_root.config().players == MAX_PLAYERS ? 3 : MAX_DEPTH;
+    const int max_depth = m_limits.depth > 0 ? std::min(m_limits.depth, cap) : cap;
+    std::array<SearchInfo, SEARCH_MAX_MULTIPV> results{};
+    const auto count = std::min<std::size_t>(std::clamp(m_limits.multipv, 1U, SEARCH_MAX_MULTIPV), root_moves.size);
+    const auto lines = std::span(results).first(count);
+    int stable_depths = 0;
+    for (int depth = 1; depth <= max_depth && !should_stop(true); ++depth)
+    {
+        if (!rank_iteration(depth, lines, root_moves))
+        {
+            break;
+        }
+        const auto next = lines.front().pv[0];
+        stable_depths = next == best ? stable_depths + 1 : 0;
+        best = next;
+        const auto elapsed = m_timer.elapsed();
+        for (unsigned index = 0; on_info && index < count; ++index)
+        {
+            auto & line = lines[index];
+            line.nodes = m_nodes;
+            line.time = elapsed;
+            line.multipv = m_limits.multipv > 1 ? index + 1 : 0;
+            on_info(line);
+        }
+        const bool solved = std::ranges::all_of(lines, [depth](const SearchInfo & line)
+                                                { return SEARCH_MATE_SCORE - std::abs(line.score) <= depth &&
+                                                         std::abs(line.score) >= SEARCH_MATE_THRESHOLD; });
+        if (solved || (stable_depths >= 2 && m_timer.soft_limit_reached()))
+        {
+            break;
+        }
+    }
+    return best;
+}
+
 } /* end namespace quoridor::detail */
 
 namespace quoridor
@@ -723,7 +811,9 @@ Action Searcher::search(const GameState & state,
     }
     // Node limits apply to the whole search. Four-player search does not use
     // the transposition table that lets independent workers share their work.
-    const unsigned threads = limits.nodes == 0 && state.config().players == 2 ? std::clamp(limits.threads, 1U, SEARCH_MAX_THREADS) : 1;
+    const unsigned threads = limits.nodes == 0 && !limits.root_move && state.config().players == 2
+                                 ? std::clamp(limits.threads, 1U, SEARCH_MAX_THREADS)
+                                 : 1;
     m_table->begin_search(threads > 1);
     if (threads == 1 || stop.load(std::memory_order_relaxed) || timer.hard_limit_reached())
     {
@@ -764,7 +854,7 @@ Action Searcher::search(const GameState & state,
     }
     helpers.clear();
     const auto deepest = std::ranges::max_element(helper_results, {}, &SearchInfo::depth);
-    if (deepest->depth > primary.depth)
+    if (limits.multipv == 1 && deepest->depth > primary.depth)
     {
         if (on_info)
         {

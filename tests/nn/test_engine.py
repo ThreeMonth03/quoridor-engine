@@ -6,11 +6,12 @@ import shlex
 import subprocess
 import sys
 from pathlib import Path
-from time import monotonic
+from time import monotonic, sleep
 
 import pytest
 
 from quoridor.qtp import Engine
+from quoridor.ui.game import Config, Game, Seat
 
 pytest.importorskip("numpy")
 torch = pytest.importorskip("torch")
@@ -135,6 +136,71 @@ def test_nn_engine_reports_a_solved_race(nn_command):
         assert report.depth == 1 and report.nodes == 0
         assert report.score_type == "cp" and report.score == 100
         assert report.pv == ("b1",)
+
+
+def test_ranked_network_search_keeps_the_move_and_reports_branch_values(
+    nn_command,
+):
+    with Engine(nn_command) as engine:
+        assert engine.identity.options["multipv"].default == 1
+        engine.newgame(size=5, walls=2)
+        expected = []
+        move = engine.go(nodes=800, on_info=expected.append)
+        engine.set_option("multipv", 1)
+        single = []
+        assert engine.go(nodes=800, on_info=single.append) == move
+        old, new = expected[-1], single[-1]
+        assert (old.depth, old.pv, old.score, old.nodes) == (
+            new.depth,
+            new.pv,
+            new.score,
+            new.nodes,
+        )
+        assert new.multipv is None
+
+        engine.set_option("multipv", 3)
+        reports = []
+        assert (
+            engine.go(
+                nodes=800, on_info=reports.append, on_variation=reports.append
+            )
+            == move
+        )
+        final = reports[-3:]
+        assert [line.multipv for line in final] == [1, 2, 3]
+        assert all(line.depth == final[0].depth for line in final)
+        assert all(line.nodes == 800 for line in final)
+        assert final[0].pv == single[-1].pv
+        assert len({line.pv[0] for line in final}) == 3
+        assert len({line.score for line in final}) > 1
+        for line in final:
+            state = core.GameState(5, 2, 2)
+            for action in line.pv:
+                state.apply(action)
+
+
+def test_network_analyzer_returns_ranked_candidates_in_the_ui(nn_command):
+    config = Config(5, 2, 2, (Seat("human"), Seat("human")))
+    game = Game(nn_command, config, analysis_time_ms=1000)
+    game.start()
+    try:
+        deadline = monotonic() + 10
+        snapshot = game.snapshot()
+        while snapshot["analysis_pending"] and monotonic() < deadline:
+            sleep(0.02)
+            snapshot = game.snapshot()
+        assert snapshot["analysis_error"] is None
+        (entry,) = snapshot["analysis"]
+        assert entry["win_probability"][0] == (1 + entry["score"] / 100) / 2
+        assert len(entry["candidates"]) == 3
+        assert entry["candidates"][0]["action"] == entry["action"]
+        assert len({move["action"] for move in entry["candidates"]}) == 3
+        for move in entry["candidates"]:
+            assert move["action"] in snapshot["legal"]
+            assert move["pv"][0] == move["action"]
+            assert sum(move["win_probability"]) == pytest.approx(1)
+    finally:
+        game.close()
 
 
 def test_compile_flag_keeps_cpu_engine_playable(nn_command):

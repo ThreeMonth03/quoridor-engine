@@ -48,6 +48,7 @@ class Info:
     nps: int | None = None
     time: int | None = None
     pv: tuple[str, ...] = ()
+    multipv: int | None = None
 
 
 class State(TypedDict):
@@ -69,6 +70,7 @@ class State(TypedDict):
 
 
 class _InfoFields(TypedDict, total=False):
+    multipv: int
     score_type: str
     score: int
     nodes: int
@@ -133,7 +135,7 @@ def _parse_info(line: str) -> Info:
     depth = int(words[2])
     values: _InfoFields = {}
     index = 3
-    for key in ("score", "nodes", "nps", "time", "pv"):
+    for key in ("multipv", "score", "nodes", "nps", "time", "pv"):
         if words[index : index + 1] != [key]:
             continue
         if key == "pv":
@@ -149,7 +151,7 @@ def _parse_info(line: str) -> Info:
         else:
             values[key] = int(words[index + 1])
             index += 2
-    if index != len(words):
+    if index != len(words) or values.get("multipv", 1) < 1:
         raise ValueError(line)
     return Info(depth, **values)
 
@@ -429,9 +431,14 @@ class Engine:
         depth: int | None = None,
         nodes: int | None = None,
         on_info: Callable[[Info], None] | None = None,
+        on_variation: Callable[[Info], None] | None = None,
         timeout: float | None = None,
     ) -> str:
-        """Search and return a move, without applying it to the position."""
+        """Search and return a move, without applying it to the position.
+
+        Report the first line of each update to on_info and any alternative
+        lines to on_variation.
+        """
         command = _parameters(
             "go", movetime=movetime, depth=depth, nodes=nodes
         )
@@ -442,7 +449,9 @@ class Engine:
             deadline = monotonic() + limit
             self._start(command, deadline, search=True)
             try:
-                return self._search_result(command, deadline, on_info)
+                return self._search_result(
+                    command, deadline, on_info, on_variation
+                )
             finally:
                 self._finish_search()
 
@@ -451,6 +460,7 @@ class Engine:
         command: str,
         deadline: float,
         on_info: Callable[[Info], None] | None,
+        on_variation: Callable[[Info], None] | None = None,
     ) -> str:
         while True:
             line = self._read(command, deadline)
@@ -458,23 +468,30 @@ class Engine:
                 case ["bestmove", action] if action:
                     return action
                 case ["info", *_]:
-                    try:
-                        info = _parse_info(line)
-                    except (IndexError, ValueError) as error:
-                        self._broken = True
-                        raise QtpError(
-                            f"Invalid search info: {line!r}"
-                        ) from error
-                    if on_info is not None:
-                        try:
-                            on_info(info)
-                        except BaseException:
-                            # A stopped reader can leave responses queued.
-                            self._broken = True
-                            raise
+                    self._dispatch_info(line, on_info, on_variation)
                 case _:
                     self._broken = True
                     raise QtpError(f"Unexpected search response: {line!r}")
+
+    def _dispatch_info(
+        self,
+        line: str,
+        on_info: Callable[[Info], None] | None,
+        on_variation: Callable[[Info], None] | None,
+    ) -> None:
+        try:
+            info = _parse_info(line)
+        except (IndexError, ValueError) as error:
+            self._broken = True
+            raise QtpError(f"Invalid search info: {line!r}") from error
+        callback = on_variation if (info.multipv or 1) > 1 else on_info
+        if callback is not None:
+            try:
+                callback(info)
+            except BaseException:
+                # A stopped reader can leave responses queued.
+                self._broken = True
+                raise
 
     def _finish_search(self) -> None:
         deadline = monotonic() + self._timeout

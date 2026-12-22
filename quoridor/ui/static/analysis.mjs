@@ -455,3 +455,96 @@ export function createAnalysis(view, window, selectPly) {
 
     return { update };
 }
+
+function playedComparison(moves, played, seat) {
+    const best = moves[0]?.win_probability?.[seat];
+    const chosen = moves.find((move) => move.action === played)
+        ?.win_probability?.[seat];
+    if (!Number.isFinite(best) || !Number.isFinite(chosen)) return "";
+    const points = Math.round(100 * (chosen - best));
+    if (points === 0) return `Played ${played} has the same chance to win.`;
+    const direction = points < 0 ? "lower" : "higher";
+    return `Played ${played} has a ${Math.abs(points)} pp ${direction} chance to win.`;
+}
+
+export function createRecommendations(view, draw) {
+    const { $, html, showText } = view;
+    const panel = $("recommendations");
+    const list = $("recommended-moves");
+    const comparison = $("recommendation-change");
+    let key;
+    let moves = [];
+    let buttons = [];
+    let pointer;
+    let focus;
+    let pinned;
+
+    function selected() {
+        return moves[pointer ?? focus ?? pinned ?? 0];
+    }
+
+    function createRow(move, index, seat) {
+        const row = html("li");
+        const button = html("button");
+        const chance = move.win_probability?.[seat];
+        button.type = "button";
+        button.setAttribute("aria-pressed", "false");
+        button.append(
+            html("span", move.action),
+            html(
+                "span",
+                Number.isFinite(chance) ? percent(chance) : "Unavailable",
+            ),
+        );
+        button.addEventListener("pointerenter", (event) => {
+            if (event.pointerType === "touch") return;
+            pointer = index;
+            draw();
+        });
+        button.addEventListener("pointerleave", () => {
+            pointer = undefined;
+            draw();
+        });
+        button.addEventListener("focus", () => {
+            focus = index;
+            draw();
+        });
+        button.addEventListener("blur", () => {
+            focus = undefined;
+            draw();
+        });
+        button.addEventListener("click", () => {
+            pinned = pinned === index ? undefined : index;
+            buttons.forEach((item, rank) => {
+                item.setAttribute("aria-pressed", String(rank === pinned));
+            });
+            draw();
+        });
+        row.append(button);
+        buttons.push(button);
+        return row;
+    }
+
+    function update(entry, played, seat, positionKey) {
+        const candidates = entry?.candidates?.length
+            ? entry.candidates.slice(0, 3)
+            : entry?.action
+              ? [entry]
+              : [];
+        const nextKey = JSON.stringify([positionKey, played, candidates]);
+        if (nextKey === key) return;
+        key = nextKey;
+        moves = candidates;
+        buttons = [];
+        pointer = focus = pinned = undefined;
+        list.replaceChildren(
+            ...moves.map((move, index) => createRow(move, index, seat)),
+        );
+        const detail = playedComparison(moves, played, seat);
+        showText("recommendation-change", detail);
+        comparison.hidden = !detail;
+        panel.hidden = !moves.length;
+    }
+
+    return { selected, update };
+}

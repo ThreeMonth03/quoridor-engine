@@ -32,3 +32,12 @@ def test_hundredths_of_a_step_use_the_fitted_mapping(players, expected):
 )
 def test_mates_override_the_logistic_curve(players, seat, kind, expected):
     assert seat_probabilities(players, seat, Info(3, kind, 3)) == expected
+
+
+@pytest.mark.parametrize(("players", "chance"), [(2, 0.7), (4, 0.65)])
+def test_network_scores_are_scaled_outcome_shares(players, chance):
+    probabilities = seat_probabilities(
+        players, 1, Info(3, "cp", 40), network=True
+    )
+    assert probabilities[1] == pytest.approx(chance)
+    assert sum(probabilities) == pytest.approx(1)

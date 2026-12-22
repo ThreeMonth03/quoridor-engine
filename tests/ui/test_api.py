@@ -602,6 +602,9 @@ def test_analysis_yields_to_engine_and_catches_up(
     assert calls == [(True, 0), (False, 1), (True, 0), (True, 1)]
     assert final["record"] == ["b2", "b1"]
     initial, engine_turn, terminal = final["analysis"]
+    probabilities = pytest.approx(
+        [1 - initial["win_probability"][0], initial["win_probability"][0]]
+    )
     assert engine_turn == {
         "ply": 1,
         "seat": 1,
@@ -610,9 +613,10 @@ def test_analysis_yields_to_engine_and_catches_up(
         "score": 75,
         "action": "b1",
         "pv": ["b1"],
-        "win_probability": pytest.approx(
-            [1 - initial["win_probability"][0], initial["win_probability"][0]]
-        ),
+        "win_probability": probabilities,
+        "candidates": [
+            {"action": "b1", "pv": ["b1"], "win_probability": probabilities}
+        ],
     }
     assert terminal == {
         "ply": 2,
@@ -623,6 +627,7 @@ def test_analysis_yields_to_engine_and_catches_up(
         "action": None,
         "pv": [],
         "win_probability": [0, 1],
+        "candidates": [],
     }
     assert analysis_client.undo(game_id)["analysis"] == [initial]
 
@@ -687,6 +692,15 @@ def test_native_analysis_returns_legal_hint_and_probability(size, players):
         assert entry["depth"] >= 1
         assert len(entry["win_probability"]) == players
         assert sum(entry["win_probability"]) == pytest.approx(1)
+        assert len(entry["candidates"]) == 3
+        assert entry["candidates"][0] == {
+            name: entry[name] for name in ("action", "pv", "win_probability")
+        }
+        assert len({move["action"] for move in entry["candidates"]}) == 3
+        for candidate in entry["candidates"]:
+            assert candidate["action"] in snapshot["legal"]
+            assert candidate["action"] == candidate["pv"][0]
+            assert sum(candidate["win_probability"]) == pytest.approx(1)
         connection.move(first["id"], entry["action"])
         final = connection.wait_for_analysis(first["id"])
     assert len(final["record"]) == 2

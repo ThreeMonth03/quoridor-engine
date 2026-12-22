@@ -35,6 +35,7 @@ _BACKGROUNDS = {
     ".wall-count strong": ("panel", "selected"),
     "#probability-headline li": ("panel",),
     "#probability-change, #probability-detail": ("panel",),
+    "#recommendation-change": ("panel",),
     "#probability-chart text": ("panel",),
     "#probability-chart .probability-label": ("panel",),
     "#probability-chart .probability-mark": ("panel",),

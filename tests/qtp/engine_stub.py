@@ -25,6 +25,16 @@ def search(mode):
         sleep(60)
     elif mode == "illegal":
         emit("bestmove z9")
+    elif mode == "ranked":
+        emit(
+            "info depth 1 multipv 1 score cp 30 pv e2",
+            "info depth 1 multipv 2 score cp 10 pv d1",
+            "info depth 2 multipv 1 score cp 25 pv e2 e8",
+            "info depth 2 multipv 2 score cp -10 pv d1 e8",
+            "bestmove e2",
+        )
+    elif mode == "bad_rank":
+        emit("info depth 1 multipv 0 pv e2", "bestmove e2")
     else:
         emit(
             "info depth 1 score cp -5 nodes 6 nps 2000 time 3 pv e2 e8",

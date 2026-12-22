@@ -1,5 +1,12 @@
 from collections.abc import Callable
-from typing import ClassVar, Never, SupportsFloat, SupportsIndex, TypedDict
+from typing import (
+    ClassVar,
+    Never,
+    NotRequired,
+    SupportsFloat,
+    SupportsIndex,
+    TypedDict,
+)
 
 import numpy as np
 from numpy.typing import NDArray
@@ -10,12 +17,18 @@ type _Mask = NDArray[np.bool_] | _ByteArray
 type _Evaluation = tuple[_FloatArray, _FloatArray]
 type _Evaluator = Callable[[_FloatArray, _ByteArray], _Evaluation]
 
+class _SearchLine(TypedDict):
+    pv: list[str]
+    value: _FloatArray | None
+    visits: int
+
 class _SearchProgress(TypedDict):
     depth: int
     visits: int
     value: _FloatArray
     pv: list[str]
     time_ms: int
+    lines: NotRequired[list[_SearchLine]]
 
 class _Sample(TypedDict):
     features: _FloatArray
@@ -165,4 +178,5 @@ def search(
     virtual_loss: SupportsFloat = 1.0,
     collision_limit: SupportsIndex = -1,
     batch_visit_divisor: SupportsIndex = 0,
+    lines: SupportsIndex = 0,
 ) -> tuple[str | None, NDArray[np.intc], _FloatArray, list[str]]: ...

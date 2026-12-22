@@ -33,10 +33,17 @@ def win_probability(
 
 
 def seat_probabilities(
-    players: int, seat: int, info: Info
+    players: int, seat: int, info: Info, *, network: bool = False
 ) -> list[float] | None:
     """Allocate the remaining probability equally among the other seats."""
     chance = win_probability(players, info.score_type, info.score)
+    if network and info.score_type == "cp" and info.score is not None:
+        chance = (
+            (1 + info.score / 100) / 2
+            if players == 2
+            else 0.25 + info.score / 100
+        )
+        chance = max(0.0, min(1.0, chance))
     if chance is None:
         return None
     probabilities = [(1 - chance) / (players - 1)] * players

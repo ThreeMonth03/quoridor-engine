@@ -783,6 +783,7 @@ test("best move is off by default and marks a pawn or wall and its reply on huma
             assert.equal(hints().length, 0);
             render(initial);
             assert.equal(hints().length, 2);
+            assert.equal(elements["recommended-moves"].children.length, 1);
             elements["show-best-move"].checked = false;
             elements["show-best-move"].events.change();
             assert.equal(hints().length, 0);
@@ -819,12 +820,24 @@ test("a forced pass uses the turn control or text for a reply", async () => {
 });
 
 test("chart, list and keyboard review the same position and block moves", async () => {
+    const first = analysis(0, 0, [0.7, 0.3], "c3", "b3");
+    first.candidates = [
+        first,
+        analysis(0, 0, [0.54, 0.46], "c2", "b1h"),
+        analysis(0, 0, [0.5, 0.5], "b1", "c4"),
+    ].map(({ action, pv, win_probability }) => ({
+        action,
+        pv,
+        win_probability,
+    }));
     const next = snapshot({
         record: ["c2", "c4", "b2"],
         state: { pawns: ["b2", "c4"], to_move: 1 },
         legal: ["c3", "b2h", "pass"],
+        analysis: [first],
     });
     const { elements, board, drawn, key, requests } = await ui(next);
+    elements["show-best-move"].checked = true;
     const chart = elements["probability-chart"];
     const [hit] = withClass(chart, "probability-target");
     const [dest] = drawn("destination");
@@ -862,6 +875,28 @@ test("chart, list and keyboard review the same position and block moves", async 
     assert.equal(chart.attributes["aria-valuenow"], "1");
     assert.equal(key("Home"), true);
     assert.equal(chart.attributes["aria-valuenow"], "0");
+    const moves = elements["recommended-moves"].children;
+    assert.equal(moves.length, 3);
+    const alternate = moves[1].children[0];
+    assert.equal(alternate.children[1].textContent, "54%");
+    const hintLabels = () =>
+        drawn("move-hints")[0].children.map(
+            ({ attributes }) => attributes["aria-label"],
+        );
+    alternate.events.pointerenter({ pointerType: "mouse" });
+    assert.deepEqual(hintLabels().slice(0, 2), [
+        "Recommended move c2",
+        "Expected reply b1h",
+    ]);
+    alternate.events.pointerleave();
+    assert.equal(hintLabels()[0], "Best move c3");
+    alternate.focus();
+    assert.equal(hintLabels()[0], "Recommended move c2");
+    alternate.events.blur();
+    alternate.events.click();
+    assert.equal(alternate.attributes["aria-pressed"], "true");
+    assert.equal(hintLabels()[0], "Recommended move c2");
+    assert.match(elements["recommendation-change"].textContent, /16 pp lower/);
     assert.equal(key("End"), true);
     assert.equal(chart.attributes["aria-valuenow"], "3");
     assert.equal(elements["back-to-live"].hidden, true);
