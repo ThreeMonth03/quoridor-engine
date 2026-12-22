@@ -170,6 +170,7 @@ TEST(MctsSearch, UniformBatchesAreDeterministicAndLegal)
             EXPECT_EQ(first.root_value, second.root_value);
             EXPECT_EQ(first.pv, second.pv);
             expect_legal_result(state, first, 37);
+            ASSERT_TRUE(first.best_action);
             state.apply_checked(*first.best_action);
         }
     }
@@ -198,6 +199,7 @@ TEST(MctsSearch, MapsRelativeValuesAndTerminalDraws)
         {
             EXPECT_EQ(result.root_value, (mcts::seat_values_type{0.0625F, 0.8125F, 0.0625F, 0.0625F}));
         }
+        ASSERT_TRUE(result.best_action);
         state.apply_checked(*result.best_action);
         auto calls = 0;
         const auto draw = mcts::search(state, {.visits = 23}, [&](const auto & batch, auto logits, auto probs)
@@ -207,6 +209,7 @@ TEST(MctsSearch, MapsRelativeValuesAndTerminalDraws)
         EXPECT_EQ(calls, 1);
         EXPECT_EQ(draw.root_value, (players == 2 ? mcts::seat_values_type{} : mcts::seat_values_type{0.25F, 0.25F, 0.25F, 0.25F}));
         expect_legal_result(state, draw, 23);
+        ASSERT_TRUE(draw.best_action);
         state.apply_checked(*draw.best_action);
         const auto terminal = mcts::search(state, {.visits = 1}, {});
         EXPECT_FALSE(terminal.best_action);

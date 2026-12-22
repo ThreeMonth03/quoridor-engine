@@ -323,18 +323,22 @@ function drawBoard() {
     });
 }
 
-function drawBestMove() {
-    if (!hintLayer) return;
+function bestMoveEntry() {
     const { state, record } = game;
     const current = game.analysis?.at(-1);
-    const entry =
-        $("show-best-move").checked &&
+    return $("show-best-move").checked &&
         humanTurn() &&
         current?.ply === record.length &&
         current.seat === state.to_move &&
         game.legal.includes(current.action)
-            ? current
-            : null;
+        ? current
+        : null;
+}
+
+function drawBestMove() {
+    if (!hintLayer) return;
+    const { state } = game;
+    const entry = bestMoveEntry();
     $("pass").classList.toggle("suggested", entry?.action === "pass");
     const key = JSON.stringify([entry?.action, entry?.pv[1]]);
     if (key === hintEntry) return;
@@ -509,15 +513,24 @@ function updateChart(names) {
     chart.replaceChildren();
     legend.replaceChildren();
     if (!points.length) return;
-    const seats = names.length === 2 ? [0] : [0, 1, 2, 3];
     const lastPly = record.length;
     const left = 38;
     const right = 295;
     const x = (ply) => left + ((right - left) * ply) / Math.max(lastPly, 1);
     const y = (probability) => 108 - 96 * probability;
+    drawProbabilityAxes(left, right, lastPly, names.length === 2, y);
+    const seats = names.length === 2 ? [0] : [0, 1, 2, 3];
+    for (const seat of seats) {
+        drawProbabilitySeries(points, seat, names[seat], x, y);
+        legend.append(html("li", names[seat], names[seat].toLowerCase()));
+    }
+    drawProbabilityTargets(points, seats, names, record, x, details);
+}
+
+function drawProbabilityAxes(left, right, lastPly, showReference, y) {
     for (const probability of [0, 0.5, 1]) {
         const level = y(probability);
-        const reference = probability === 0.5 && names.length === 2;
+        const reference = probability === 0.5 && showReference;
         svg(chart, "line", {
             x1: left,
             x2: right,
@@ -542,11 +555,6 @@ function updateChart(names) {
         { x: (left + right) / 2, y: 124, "text-anchor": "middle" },
         "Ply",
     );
-    for (const seat of seats) {
-        drawProbabilitySeries(points, seat, names[seat], x, y);
-        legend.append(html("li", names[seat], names[seat].toLowerCase()));
-    }
-    drawProbabilityTargets(points, seats, names, record, x, details);
 }
 
 function drawProbabilitySeries(points, seat, name, x, y) {
@@ -572,14 +580,14 @@ function drawProbabilitySeries(points, seat, name, x, y) {
 
 function drawProbabilityTargets(points, seats, names, record, x, fallback) {
     points.forEach(({ ply, win_probability: probability }, index) => {
-        const center = x(ply);
+        const middle = x(ply);
         const left = index
-            ? (center + x(points[index - 1].ply)) / 2
-            : center - 8;
+            ? (middle + x(points[index - 1].ply)) / 2
+            : middle - 8;
         const right =
             index + 1 < points.length
-                ? (center + x(points[index + 1].ply)) / 2
-                : center + 8;
+                ? (middle + x(points[index + 1].ply)) / 2
+                : middle + 8;
         const action = ply ? record[ply - 1] : "Start";
         const chances = seats.map(
             (seat) => `${names[seat]} ${(100 * probability[seat]).toFixed(1)}%`,
@@ -613,24 +621,20 @@ function drawProbabilityTargets(points, seats, names, record, x, fallback) {
 function updateTurn(state, names) {
     const name = names[state.winner ?? state.to_move];
     const finished = state.result !== "ongoing";
+    const color = name?.toLowerCase() ?? "";
     const overlay = $("game-over");
     overlay.hidden = !finished;
     $("turn-panel").className = [
         "panel",
         "turn-panel",
-        name?.toLowerCase(),
+        color,
         game.thinking ? "thinking" : "",
         finished ? "finished" : "",
     ]
         .filter(Boolean)
         .join(" ");
     if (finished) {
-        const result = state.result === "draw" ? "Draw" : `${name} wins`;
-        showText("turn", result);
-        showText("board-result", result);
-        $("board-result").className = name?.toLowerCase() || "";
-        showText("turn-detail", "Game over");
-        hint = "Start a new game or undo to keep playing.";
+        showResult(state.result, name, color);
     } else if (game.error) {
         showText("turn", "Game paused");
         showText("turn-detail", `${name} to move`);
@@ -647,6 +651,15 @@ function updateTurn(state, names) {
             : "Choose a highlighted square or hover over a groove to place a wall.";
     }
     showText("board-hint", hint);
+}
+
+function showResult(outcome, name, color) {
+    const result = outcome === "draw" ? "Draw" : `${name} wins`;
+    showText("turn", result);
+    showText("board-result", result);
+    $("board-result").className = color;
+    showText("turn-detail", "Game over");
+    hint = "Start a new game or undo to keep playing.";
 }
 
 function updateControls() {

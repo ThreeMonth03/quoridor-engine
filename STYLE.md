@@ -55,6 +55,8 @@ These conventions follow [SOLVCON STYLE.md](https://github.com/solvcon/solvcon/b
 - Follow `.clang-format` for formatting (`make lint` checks it, `make format`
   applies it). `.clang-tidy` enforces the naming rules above together with
   the `bugprone`, `performance` and `modernize` checks (`make tidy`).
+  Test-specific settings live in `gtests/.clang-tidy`. The standalone
+  CodinGame bot uses C++17 and stays in one file.
 
 ## Python
 
@@ -74,6 +76,18 @@ The Ruff settings in `pyproject.toml` enable `E4`, `E7`, `E9`, `F`, `E501`,
 `B`, import order (`I`), naming (`N`), modern syntax for Python 3.12 (`UP`)
 and McCabe complexity at a limit of 10 (`C901`). When code exceeds the
 limit, split it by responsibility. Do not add `noqa` or broad rule exclusions.
+
+## JavaScript
+
+Use the Node.js version pinned in CI and install the locked tools with
+`npm ci --prefix contrib/lint`. ESLint checks the recommended rules and
+limits cyclomatic complexity to 10 and cognitive complexity to 15.
+Use strict equality and avoid shadowing names or reassigning parameters.
+Keep return values consistent. Prettier checks format through `make lint`
+and applies it through `make format`.
+
+`make lint-coverage` checks that each tracked C++, Python, and JavaScript
+source file is selected by a linter.
 
 ## Comments and docstrings
 

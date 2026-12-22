@@ -14,6 +14,9 @@ __pycache__/
 .ruff_cache/
 .venv/
 
+# JavaScript lint tools
+node_modules/
+
 # Training and evaluation outputs stay outside Git
 /runs/
 /checkpoints/

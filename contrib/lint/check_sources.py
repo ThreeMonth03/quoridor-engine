@@ -1,0 +1,168 @@
+"""Check lint coverage and run the C++ and JavaScript tools."""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+_BOT = Path("contrib/great_escape/bot.cpp")
+_CPP_UNITS = {".C", ".c", ".cc", ".cpp", ".cxx"}
+_CPP_HEADERS = {".h", ".hh", ".hpp", ".hxx", ".inl", ".ipp", ".tpp"}
+_JS = {".js", ".cjs", ".mjs"}
+_SOURCE_SUFFIXES = _CPP_UNITS | _CPP_HEADERS | _JS | {".py", ".pyi"}
+_LINT_DIR = Path("contrib/lint")
+
+
+def git_files(*options: str) -> set[Path]:
+    """Read Git paths without splitting names on whitespace."""
+    paths = subprocess.check_output(["git", "ls-files", "-z", *options])
+    return {Path(os.fsdecode(path)) for path in paths.split(b"\0") if path}
+
+
+def cpp_files(paths: set[Path]) -> set[Path]:
+    """Select native sources and the standalone bot."""
+    return {_BOT} | {
+        path
+        for path in paths
+        if path.parts[0] in {"cpp", "gtests"}
+        and path.suffix in _CPP_UNITS | _CPP_HEADERS
+    }
+
+
+def js_files(paths: set[Path]) -> set[Path]:
+    """Select JavaScript outside installed dependencies."""
+    return {
+        path
+        for path in paths
+        if path.suffix in _JS and "node_modules" not in path.parts[:-1]
+    }
+
+
+def check_missing(paths: set[Path], message: str) -> int:
+    """Name each missing file and fail when the set is nonempty."""
+    for path in sorted(paths):
+        print(f"{path}: {message}", file=sys.stderr)
+    return int(bool(paths))
+
+
+def check_coverage(paths: set[Path], ruff: str) -> int:
+    """Compare the tracked source files with the lint inputs."""
+    tracked = {
+        path
+        for path in git_files("--cached")
+        if path.suffix in _SOURCE_SUFFIXES
+    }
+    output = subprocess.check_output(
+        [ruff, "check", "--show-files"], text=True
+    )
+    python = {
+        Path(path).absolute().relative_to(Path.cwd())
+        for path in output.splitlines()
+    }
+    covered = cpp_files(paths) | js_files(paths) | python
+    return check_missing(tracked - covered, "no linter covers this file")
+
+
+def check_format(
+    paths: set[Path], clang_format: str, node: str, *, write: bool
+) -> None:
+    """Run the formatters and ESLint on the selected files."""
+    clang_flags = ["-i"] if write else ["--dry-run", "-Werror"]
+    subprocess.run(
+        [clang_format, *clang_flags, *sorted(cpp_files(paths))], check=True
+    )
+    javascript = sorted(js_files(paths))
+    if not javascript:
+        return
+    if not write:
+        subprocess.run(
+            [
+                node,
+                _LINT_DIR / "node_modules/eslint/bin/eslint.js",
+                "--config",
+                _LINT_DIR / "eslint.config.mjs",
+                "--max-warnings",
+                "0",
+                "--",
+                *javascript,
+            ],
+            check=True,
+        )
+    subprocess.run(
+        [
+            node,
+            _LINT_DIR / "node_modules/prettier/bin/prettier.cjs",
+            "--config",
+            _LINT_DIR / "prettier.config.mjs",
+            "--ignore-path",
+            os.devnull,
+            "--write" if write else "--check",
+            "--",
+            *javascript,
+        ],
+        check=True,
+    )
+
+
+def _capture(command: list[str | Path]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(command, capture_output=True, text=True, check=False)
+
+
+def tidy(paths: set[Path], clang_tidy: str, database: Path) -> int:
+    """Check the build's translation units and the standalone C++17 bot."""
+    sources = {
+        path for path in cpp_files(paths) - {_BOT} if path.suffix in _CPP_UNITS
+    }
+    entries = json.loads(
+        (database / "compile_commands.json").read_text(encoding="utf-8")
+    )
+    compiled = {
+        (Path(entry["directory"]) / entry["file"]).resolve()
+        for entry in entries
+    }
+    missing = {path for path in sources if path.resolve() not in compiled}
+    if check_missing(missing, "missing from clang-tidy's compile database"):
+        return 1
+    commands = [[clang_tidy, "-p", database, path] for path in sorted(sources)]
+    commands.append([clang_tidy, _BOT, "--", "-std=c++17"])
+    failed = 0
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        for result in pool.map(_capture, commands):
+            print(result.stdout, end="", flush=True)
+            if result.returncode:
+                print(result.stderr, end="", file=sys.stderr)
+                failed = 1
+    return failed
+
+
+def main() -> int:
+    """Run a source check from the repository root."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "action", choices=["coverage", "lint", "format", "tidy"]
+    )
+    parser.add_argument("--ruff", default="ruff")
+    parser.add_argument("--clang-format", default="clang-format")
+    parser.add_argument("--clang-tidy", default="clang-tidy")
+    parser.add_argument("--node", default="node")
+    args = parser.parse_args()
+
+    paths = git_files("--cached", "--others", "--exclude-standard")
+    if args.action == "coverage":
+        return check_coverage(paths, args.ruff)
+    if args.action == "tidy":
+        return tidy(paths, args.clang_tidy, Path("build/release"))
+    check_format(
+        paths, args.clang_format, args.node, write=args.action == "format"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except subprocess.CalledProcessError as error:
+        sys.exit(error.returncode)

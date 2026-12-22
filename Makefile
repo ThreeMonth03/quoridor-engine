@@ -10,10 +10,9 @@ NODE ?= node
 
 GTEST_SOURCE_DIR ?=
 GTEST_OVERRIDE = $(if $(GTEST_SOURCE_DIR),-DFETCHCONTENT_SOURCE_DIR_GOOGLETEST="$(GTEST_SOURCE_DIR)")
-CPP_FILES = $(shell find cpp gtests -type f \( -name '*.cpp' -o -name '*.hpp' \) | sort)
-TIDY_FILES = $(shell find cpp -type f -name '*.cpp' | sort)
+SOURCE_CHECKS = $(PYTHON) contrib/lint/check_sources.py
 
-.PHONY: build gtest pytest jstest test lint format tidy asan tsan perft
+.PHONY: build gtest pytest jstest test lint lint-coverage format tidy asan tsan perft
 
 build:
 	$(CMAKE) --preset release $(GTEST_OVERRIDE) \
@@ -34,18 +33,21 @@ test: gtest
 	+$(MAKE) pytest
 	+$(MAKE) jstest
 
-lint:
+lint: lint-coverage
 	$(PYTHON) contrib/lint/check_layers.py
-	$(CLANG_FORMAT) --dry-run -Werror $(CPP_FILES)
+	$(SOURCE_CHECKS) lint --clang-format "$(CLANG_FORMAT)" --node "$(NODE)"
 	$(RUFF) check
 	$(RUFF) format --check
 
+lint-coverage:
+	$(SOURCE_CHECKS) coverage --ruff "$(RUFF)"
+
 format:
-	$(CLANG_FORMAT) -i $(CPP_FILES)
+	$(SOURCE_CHECKS) format --clang-format "$(CLANG_FORMAT)" --node "$(NODE)"
 	$(RUFF) format
 
 tidy: build
-	$(CLANG_TIDY) -p build/release $(TIDY_FILES)
+	$(SOURCE_CHECKS) tidy --clang-tidy "$(CLANG_TIDY)"
 
 asan:
 	$(CMAKE) --preset asan $(GTEST_OVERRIDE)

@@ -30,7 +30,7 @@ TEST(Notation, UsesCanonicalSquareNamesAndActionSuffixes)
 
 TEST(Notation, RejectsMalformedAndOffBoardActions)
 {
-    constexpr std::array<std::string_view, 21> malformed{
+    constexpr std::array<std::string_view, 21> MALFORMED{
         "",
         "a",
         "A1",
@@ -53,7 +53,7 @@ TEST(Notation, RejectsMalformedAndOffBoardActions)
         "pass ",
         std::string_view{"a1\0", 3},
     };
-    for (const std::string_view notation : malformed)
+    for (const std::string_view notation : MALFORMED)
     {
         EXPECT_THROW(parse_action(notation, 9), std::invalid_argument) << notation;
     }

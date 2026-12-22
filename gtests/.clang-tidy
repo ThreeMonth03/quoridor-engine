@@ -1,0 +1,9 @@
+InheritParentConfig: true
+# GoogleTest's fatal assertions guard optional access, and the check can
+# miss those guards.
+# Positional initializers keep repeated board setups short and comparable.
+Checks: >-
+  -bugprone-unchecked-optional-access,
+  -modernize-use-designated-initializers
+CheckOptions:
+  readability-identifier-naming.ConstexprVariableCase: UPPER_CASE

@@ -219,7 +219,7 @@ TEST(SelfPlayPool, FinishesGamesAcrossPartialBatchesAndLabelsDraws)
     constexpr int SIZE = 5;
     constexpr int GAMES = 4;
     constexpr int PLIES = 3;
-    constexpr int WIDTH = 5;
+    constexpr std::size_t WIDTH = 5;
     constexpr int POLICY_LENGTH = nn::policy_size(SIZE);
     const mcts::SelfPlayConfig config{
         .game = {.size = SIZE, .players = 4, .walls = 1, .max_plies = PLIES},
@@ -234,7 +234,7 @@ TEST(SelfPlayPool, FinishesGamesAcrossPartialBatchesAndLabelsDraws)
     std::vector<float> logits(WIDTH * POLICY_LENGTH);
     std::vector<float> probs(WIDTH * nn::VALUE_CATEGORIES);
     const auto draw = nn::value_index(GameState::initial(config.game), -1);
-    for (int row = 0; row < WIDTH; ++row)
+    for (std::size_t row = 0; row < WIDTH; ++row)
     {
         probs[row * nn::VALUE_CATEGORIES + draw] = 1.0F;
     }

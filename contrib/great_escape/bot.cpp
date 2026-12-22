@@ -28,14 +28,14 @@ constexpr std::array<int, DIRECTIONS> DX{-1, 1, 0, 0};
 constexpr std::array<int, DIRECTIONS> DY{0, 0, -1, 1};
 constexpr std::array<char const *, DIRECTIONS> MOVE_NAMES{"LEFT", "RIGHT", "UP", "DOWN"};
 
-enum Direction
+enum Direction : std::uint8_t
 {
     LEFT,
     RIGHT,
     UP,
     DOWN
 };
-enum Orientation
+enum Orientation : std::uint8_t
 {
     HORIZONTAL,
     VERTICAL
@@ -603,7 +603,8 @@ void write_action(int action)
     {
         std::cout << MOVE_NAMES[action];
     }
-    std::cout << std::endl;
+    std::cout << '\n'
+              << std::flush;
 }
 
 int run()

@@ -29,6 +29,10 @@ jobs:
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.12"
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.19.0"
       - name: Install CI tools
         run: python -m pip install -r contrib/ci/requirements.txt
       - name: Build Release and run tests
@@ -62,9 +66,15 @@ jobs:
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.12"
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.19.0"
       - name: Install CI tools
         run: python -m pip install -r contrib/ci/requirements.txt
-      - name: Check C++ layering, formatting and Python lint
+      - name: Install JavaScript lint tools
+        run: npm ci --prefix contrib/lint
+      - name: Check source coverage, lint and formatting
         run: make lint
       - name: Run clang-tidy
         run: make tidy

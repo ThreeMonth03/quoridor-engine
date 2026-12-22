@@ -31,9 +31,10 @@ function loadExternal() {
 
 function seededRandom(seed) {
     // Mulberry32 uses 32-bit arithmetic and accepts zero as a seed.
+    let state = seed;
     return () => {
-        seed = (seed + 0x6d2b79f5) >>> 0;
-        let mixed = Math.imul(seed ^ (seed >>> 15), seed | 1);
+        state = (state + 0x6d2b79f5) >>> 0;
+        let mixed = Math.imul(state ^ (state >>> 15), state | 1);
         mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), mixed | 61);
         return ((mixed ^ (mixed >>> 14)) >>> 0) / 0x100000000;
     };
@@ -417,6 +418,67 @@ function runEngine({ Game, AI }) {
         }
     }
 
+    const responseCommands = new Map([
+        [
+            "legal",
+            () => {
+                const actions = terminal(game, config.maxPlies)
+                    ? []
+                    : legalActions(game);
+                send(["ok", ...actions].join(" "));
+            },
+        ],
+        ["state", () => send(`ok ${state()}`)],
+        ["go", go],
+    ]);
+
+    const commands = new Map([
+        [
+            "qtp",
+            () => {
+                send("id name gorisanson-quoridor-ai");
+                send("id version 0.1.0");
+                send(
+                    "option name player type combo default search var search var greedy var random",
+                );
+                send(
+                    `option name seed type spin default 0 min 0 max ${MAX_SEED}`,
+                );
+                send(
+                    `option name simulations type spin default ${DEFAULT_SIMULATIONS} min 100 max ${MAX_SIMULATIONS}`,
+                );
+            },
+        ],
+        [
+            "newgame",
+            (args) => {
+                config = configuration(args);
+                replay([]);
+                random = seededRandom(seed);
+            },
+        ],
+        ["setoption", setOption],
+        ["position", replay],
+        [
+            "play",
+            (args) => {
+                if (args.length !== 1) throw new Error("expected one action");
+                if (!play(game, config.maxPlies, args[0]))
+                    throw new Error(`illegal action ${args[0]}`);
+                history.push(args[0]);
+            },
+        ],
+        [
+            "undo",
+            () => {
+                if (!history.length) throw new Error("nothing to undo");
+                replay(history.slice(0, -1));
+            },
+        ],
+        ["stop", () => {}],
+        ["show", () => show(game, send)],
+    ]);
+
     function run(line) {
         if (!/^[!-~]+(?: [!-~]+)*$/.test(line))
             throw new Error("bad command line");
@@ -429,62 +491,14 @@ function runEngine({ Game, AI }) {
         ) {
             throw new Error(`unexpected arguments to ${command}`);
         }
-        switch (command) {
-            case "qtp":
-                send("id name gorisanson-quoridor-ai");
-                send("id version 0.1.0");
-                send(
-                    "option name player type combo default search var search var greedy var random",
-                );
-                send(
-                    `option name seed type spin default 0 min 0 max ${MAX_SEED}`,
-                );
-                send(
-                    `option name simulations type spin default ${DEFAULT_SIMULATIONS} min 100 max ${MAX_SIMULATIONS}`,
-                );
-                break;
-            case "newgame":
-                config = configuration(args);
-                replay([]);
-                random = seededRandom(seed);
-                break;
-            case "setoption":
-                setOption(args);
-                break;
-            case "position":
-                replay(args);
-                break;
-            case "play":
-                if (args.length !== 1) throw new Error("expected one action");
-                if (!play(game, config.maxPlies, args[0]))
-                    throw new Error(`illegal action ${args[0]}`);
-                history.push(args[0]);
-                break;
-            case "undo":
-                if (!history.length) throw new Error("nothing to undo");
-                replay(history.slice(0, -1));
-                break;
-            case "legal": {
-                const actions = terminal(game, config.maxPlies)
-                    ? []
-                    : legalActions(game);
-                send(["ok", ...actions].join(" "));
-                return;
-            }
-            case "state":
-                send(`ok ${state()}`);
-                return;
-            case "go":
-                go(args);
-                return;
-            case "stop":
-                break;
-            case "show":
-                show(game, send);
-                break;
-            default:
-                throw new Error(`unknown command ${command}`);
+        const respond = responseCommands.get(command);
+        if (respond) {
+            respond(args);
+            return;
         }
+        const handle = commands.get(command);
+        if (!handle) throw new Error(`unknown command ${command}`);
+        handle(args);
         send("ok");
     }
 
