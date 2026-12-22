@@ -5,8 +5,11 @@ import importlib
 import subprocess
 import sys
 from collections import defaultdict
+from dataclasses import replace
 
 import pytest
+
+from quoridor.qtp import Engine
 
 np = pytest.importorskip("numpy")
 torch = pytest.importorskip("torch")
@@ -35,10 +38,21 @@ def test_replay_mirrors_policy_mask_features_and_four_player_outcome():
         name: np.stack([sample[name] for sample in examples])
         for name in replay.FIELDS
     }
+    original["root_value"] = np.array(
+        [
+            [0.25, 0.5, 0, 0, 0.25],
+            [0.1, 0.2, 0.3, 0.35, 0.05],
+            [0, 0, 0, 0, 0],
+        ],
+        dtype=np.float32,
+    )
     batch = {name: array.copy() for name, array in original.items()}
     rows = np.array([True, True, False])
     replay.mirror_rows(batch, rows)
     np.testing.assert_array_equal(batch["value_category"], [1, 3, 1])
+    expected_values = original["root_value"].copy()
+    expected_values[1] = expected_values[1, [0, 3, 2, 1, 4]]
+    np.testing.assert_array_equal(batch["root_value"], expected_values)
     np.testing.assert_array_equal(
         batch["features"][rows],
         core.mirror_features(original["features"][rows]),
@@ -84,6 +98,7 @@ def test_replay_mixes_legacy_and_auxiliary_shards(tmp_path):
         sample["opponent_policy"] = sample["policy"].copy()
         sample["opponent_legal_mask"] = sample["legal_mask"].copy()
         sample["moves_left"] = 0.25
+    samples[1]["root_value"] = np.array([0, 1, 0, 0, 0], dtype=np.float32)
     replay_buffer.append(samples)
     batch = replay_buffer.sample(128, np.random.default_rng(27))
 
@@ -96,6 +111,11 @@ def test_replay_mixes_legacy_and_auxiliary_shards(tmp_path):
     two_player = batch["players"] == 2
     np.testing.assert_array_equal(valid[two_player], ~missing[two_player])
     assert valid[~two_player].any() and (~valid[~two_player]).any()
+    assert not batch["root_value"][two_player].any()
+    np.testing.assert_array_equal(
+        batch["root_value"][~two_player].argmax(axis=1),
+        batch["value_category"][~two_player],
+    )
     for name, source in zip(
         replay.OPPONENT_FIELDS, ("policy", "legal_mask"), strict=True
     ):
@@ -300,6 +320,17 @@ def test_legacy_checkpoint_loads_for_evaluation_and_resume(tmp_path):
     current = checkpoint(tmp_path / "ckpt-0001.pt")
     legacy_config = dict(current["config"])
     legacy_config["model"] = {"blocks": 1, "channels": 8}
+    legacy_config["training"] = {
+        key: current["config"]["training"][key]
+        for key in (
+            "batch_size",
+            "replay_samples",
+            "shard_size",
+            "train_to_sample",
+            "learning_rate",
+            "weight_decay",
+        )
+    }
     legacy_config["self_play"] = {
         name: value
         for name, value in current["config"]["self_play"].items()
@@ -320,6 +351,137 @@ def test_legacy_checkpoint_loads_for_evaluation_and_resume(tmp_path):
     assert_checkpoint_equal(
         restored.optimizer.state_dict(), current["optimizer"]
     )
+    assert "optimizer_model" not in current
+    changed = replace(
+        settings, training=replace(settings.training, value_mix=0.25)
+    )
+    with pytest.raises(ValueError, match="run settings differ"):
+        train_module.Trainer(changed, tmp_path, legacy)
+
+
+def test_optimizer_step_clips_gradients_and_uses_early_ema_decay(tmp_path):
+    config = importlib.import_module("quoridor.nn.config")
+    train_module = importlib.import_module("quoridor.nn.train")
+    settings = config.RunConfig(
+        device="cpu",
+        cpu_threads=1,
+        model=config.ModelConfig(blocks=1, channels=8),
+        training=config.TrainingConfig(gradient_clip=0.1, ema_decay=0.95),
+    )
+    trainer = train_module.Trainer(settings, tmp_path, None)
+    parameter = trainer.model.policy.bias
+    before = parameter.detach().clone()
+    trainer._optimizer_step(10 * parameter.sum())
+
+    assert parameter.grad.norm().item() == pytest.approx(0.1)
+    assert not torch.equal(parameter, before)
+    torch.testing.assert_close(
+        trainer.average.policy.bias, before.lerp(parameter.detach(), 0.9)
+    )
+
+
+def test_all_training_options_resume_exactly_across_board_sizes(
+    tmp_path, monkeypatch
+):
+    config = importlib.import_module("quoridor.nn.config")
+    train_module = importlib.import_module("quoridor.nn.train")
+    real_self_play = train_module.self_play
+    sample_batch = replay.ReplayBuffer.sample
+    training_sizes = set()
+
+    def with_search_targets(settings, evaluator, rng):
+        result = real_self_play(settings, evaluator, rng)
+        for index, sample in enumerate(result.samples):
+            # Supply the same probabilities even with an older native build.
+            sample.pop("root_value", None)
+            if index % 2 == 0:
+                sample["root_value"] = np.array(
+                    [0.6, 0.3, 0, 0, 0.1], dtype=np.float32
+                )
+        return result
+
+    monkeypatch.setattr(train_module, "self_play", with_search_targets)
+
+    def record_size(buffer, batch_size, rng):
+        batch = sample_batch(buffer, batch_size, rng)
+        training_sizes.add(batch["features"].shape[-1])
+        return batch
+
+    monkeypatch.setattr(replay.ReplayBuffer, "sample", record_size)
+    path = tmp_path / "options.toml"
+    path.write_text(
+        """seed = 38
+generations = 3
+device = "cpu"
+cpu_threads = 1
+[model]
+blocks = 2
+channels = 8
+global_pooling = 2
+[self_play]
+sizes = [5, 7, 9]
+walls = [0, 0, 0]
+max_plies = [3, 4, 5]
+games = 3
+pools = 1
+full_visits = 3
+batch_size = 8
+[training]
+batch_size = 8
+replay_samples = 25
+shard_size = 5
+learning_rate_schedule = "cosine"
+warmup_steps = 8
+decay_steps = 14
+final_learning_rate = 0.0002
+ema_decay = 0.95
+value_mix = 0.4
+gradient_clip = 0.1
+""",
+        encoding="ascii",
+    )
+    settings = config.load_config(path)
+    continuous, split = tmp_path / "continuous", tmp_path / "split"
+    train_module.run(settings, continuous)
+    assert training_sizes == {5, 7, 9}
+    train_module.run(replace(settings, generations=1), split)
+    train_module.run(settings, split, resume=True)
+
+    first = checkpoint(split / "ckpt-0001.pt")
+    final_path = split / "ckpt-0003.pt"
+    final = checkpoint(final_path)
+    assert 0 < first["step"] < settings.training.warmup_steps
+    assert final["step"] >= settings.training.decay_steps
+    assert final["optimizer"]["param_groups"][0]["lr"] == 0.0002
+    assert_checkpoint_equal(final, checkpoint(continuous / final_path.name))
+
+    pooling = "trunk.4.global_pool.weight"
+    assert final["model"][pooling].count_nonzero()
+    for name in (pooling, "trunk.1.running_mean", "trunk.1.running_var"):
+        assert not torch.equal(
+            final["model"][name], final["optimizer_model"][name]
+        )
+    assert torch.equal(
+        final["model"]["trunk.1.num_batches_tracked"],
+        final["optimizer_model"]["trunk.1.num_batches_tracked"],
+    )
+    with (split / "metrics.csv").open(newline="") as metrics:
+        for row in csv.DictReader(metrics):
+            assert float(row["value_loss"]) != float(row["value_result_loss"])
+            assert all(int(row[f"games_{size}x{size}"]) for size in (5, 7, 9))
+    command = [
+        sys.executable,
+        "-m",
+        "quoridor.nn.engine",
+        "--checkpoint",
+        str(final_path),
+        "--device",
+        "cpu",
+    ]
+    with Engine(command, timeout=30) as engine:
+        for size in (5, 7, 9):
+            engine.newgame(size=size, players=2, walls=1)
+            assert engine.go(nodes=3) in engine.legal()
 
 
 def test_init_copies_only_model_weights_between_board_sizes(tmp_path):
@@ -382,6 +544,37 @@ learning_rate = 0.001
     assert "--init model does not match" in mismatch.stderr
     assert "size mismatch" in mismatch.stderr
     assert not list(invalid_run.iterdir())
+
+
+def test_init_allows_only_complete_new_pooling_layers():
+    train_module = importlib.import_module("quoridor.nn.train")
+    source = train_module.Network(blocks=2, channels=8).eval()
+    target = train_module.Network(
+        blocks=2, channels=8, global_pooling=1
+    ).eval()
+    weights = source.state_dict()
+    train_module._initialize_model(target, weights)
+    with torch.inference_mode():
+        for size in (5, 7, 9):
+            features = torch.randn(2, 16, size, size)
+            assert_checkpoint_equal(
+                dict(enumerate(target(features))),
+                dict(enumerate(source(features))),
+            )
+    for name in ("policy.bias", "trunk.1.num_batches_tracked"):
+        incomplete = dict(weights)
+        del incomplete[name]
+        with pytest.raises(ValueError, match=f"Missing key.*{name}"):
+            train_module._initialize_model(target, incomplete)
+
+    partial_pool = dict(target.state_dict())
+    del partial_pool["trunk.3.global_pool.bias"]
+    with pytest.raises(
+        ValueError, match=r"Missing key.*trunk\.3\.global_pool\.bias"
+    ):
+        train_module._initialize_model(target, partial_pool)
+    with pytest.raises(ValueError, match="Unexpected key"):
+        train_module._initialize_model(source, target.state_dict())
 
 
 def test_fast_only_games_still_report_length_and_draw_rate(tmp_path):

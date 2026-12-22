@@ -128,6 +128,31 @@ def test_cpu_checkpoint_uses_buckets_without_compiling(network, monkeypatch):
     )
 
 
+def test_global_pooling_exports_folded_search_model(tmp_path):
+    network = model.Network(blocks=3, channels=8, global_pooling=2).eval()
+    assert [
+        name
+        for name, layer in network.named_modules()
+        if isinstance(layer, torch.nn.Linear) and name.endswith("global_pool")
+    ] == ["trunk.4.global_pool"]
+    with torch.no_grad():
+        network.trunk[4].global_pool.weight.fill_(0.05)
+        network.trunk[4].global_pool.bias.fill_(0.02)
+    folded = inference.FoldedNetwork(network)
+    features = torch.from_numpy(example(7, 2)[0])
+    board = torch.export.Dim("board", min=3, max=9)
+    exported = torch.export.export(
+        folded, (features,), dynamic_shapes=({2: board, 3: board},)
+    )
+    path = tmp_path / "pooled.pt2"
+    torch.export.save(exported, path)
+    restored = torch.export.load(path).module()
+    with torch.inference_mode():
+        for size in (5, 7, 9):
+            features = torch.from_numpy(example(size, 2)[0])
+            torch.testing.assert_close(restored(features), network(features))
+
+
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA unavailable")
 @pytest.mark.parametrize("compile", [False, True], ids=["eager", "compiled"])
 def test_cuda_evaluator_reuses_bucket_and_refreshes_weights(network, compile):

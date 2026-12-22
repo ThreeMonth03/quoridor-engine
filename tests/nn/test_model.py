@@ -48,6 +48,42 @@ def test_policy_loss_excludes_illegal_actions_and_terminal_rows():
     assert torch.isfinite(value.grad).all()
 
 
+def test_mixed_value_loss_uses_final_result_for_missing_search_values():
+    logits = torch.tensor(
+        [[2.0, 1.0, 0.0, 0.0, 0.0], [0.0, 2.0, 0.0, 0.0, 0.0]]
+    )
+    logits.requires_grad_()
+    outcome = torch.tensor([1, 1])
+    roots = torch.tensor(
+        [[0.75, 0.25, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0]]
+    )
+    policy = torch.zeros(2, 1)
+    mix = 0.4
+    losses = model.training_loss(
+        policy,
+        logits,
+        torch.ones_like(policy),
+        torch.ones_like(policy),
+        outcome,
+        root_value=roots,
+        value_mix=mix,
+    )
+    target = torch.tensor(
+        [[0.3, 0.7, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0, 0.0]]
+    )
+    torch.testing.assert_close(
+        losses.value, -(target * logits.log_softmax(dim=1)).sum() / 2
+    )
+    torch.testing.assert_close(
+        losses.value_result, -logits.log_softmax(dim=1)[:, 1].mean()
+    )
+    assert losses.value_accuracy.item() == 0.5
+    losses.total.backward()
+    torch.testing.assert_close(
+        logits.grad, (logits.detach().softmax(dim=1) - target) / 2
+    )
+
+
 def test_opponent_policy_loss_uses_reply_mask_and_ignores_missing_rows():
     logits = torch.tensor(
         [[0.0, 1000.0, 0.0], [float("nan"), 3.0, 0.0]], requires_grad=True

@@ -23,6 +23,7 @@ type _ReplayField = Literal[
     "opponent_policy",
     "opponent_legal_mask",
     "moves_left",
+    "root_value",
 ]
 
 
@@ -50,6 +51,9 @@ def mirror_rows(batch: dict[str, np.ndarray], rows: np.ndarray) -> None:
     categories = batch["value_category"]
     targets = np.eye(5, dtype=np.uint8)[categories[four_player]]
     categories[four_player] = _core.mirror_value(targets, 4).argmax(axis=1)
+    if "root_value" in batch:
+        values = batch["root_value"]
+        values[four_player] = _core.mirror_value(values[four_player], 4)
 
 
 def _empty_auxiliary_targets(
@@ -136,12 +140,19 @@ class ReplayBuffer:
             for name in FIELDS
         }
         arrays.update(_empty_auxiliary_targets(arrays["policy"]))
+        if any(sample.get("root_value") is not None for sample in samples):
+            arrays["root_value"] = np.zeros(
+                (len(samples), 5), dtype=np.float32
+            )
         for row, sample in enumerate(samples):
             if sample.get("opponent_policy") is not None:
                 for field in OPPONENT_FIELDS:
                     arrays[field][row] = sample[field]
             if "moves_left" in sample:
                 arrays["moves_left"][row] = sample["moves_left"]
+            root_value = sample.get("root_value")
+            if root_value is not None:
+                arrays["root_value"][row] = root_value
         stop = self.cursor + len(samples)
         name = f"{self.cursor:012d}-{stop:012d}-s{size}.npz"
         path = self.directory / name
@@ -163,6 +174,12 @@ class ReplayBuffer:
                     }
                     if "moves_left" in arrays
                     else _empty_auxiliary_targets(data["policy"])
+                )
+                # An all-zero row has no search value.
+                data["root_value"] = (
+                    arrays["root_value"]
+                    if "root_value" in arrays
+                    else np.zeros((shard.stop - shard.start, 5), np.float32)
                 )
                 self.cache[shard.path] = data | auxiliary
         return self.cache[shard.path]

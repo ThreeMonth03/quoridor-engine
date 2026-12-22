@@ -20,11 +20,18 @@ def _positive_ints(**fields: int) -> None:
             raise ValueError(f"{name} must be a positive integer")
 
 
+def _nonnegative_ints(**fields: int) -> None:
+    for name, value in fields.items():
+        if type(value) is not int or value < 0:
+            raise ValueError(f"{name} must be a nonnegative integer")
+
+
 class _NetworkOptions(TypedDict):
     blocks: int
     channels: int
     aux_opponent_policy: bool
     aux_moves_left: bool
+    global_pooling: int
 
 
 @dataclass(frozen=True)
@@ -37,9 +44,11 @@ class ModelConfig:
     aux_moves_left: bool = False
     aux_opponent_policy_weight: float = 0.15
     aux_moves_left_weight: float = 0.05
+    global_pooling: int = 0
 
     def __post_init__(self) -> None:
         _positive_ints(blocks=self.blocks, channels=self.channels)
+        _nonnegative_ints(global_pooling=self.global_pooling)
         for name in ("aux_opponent_policy", "aux_moves_left"):
             if type(getattr(self, name)) is not bool:
                 raise ValueError(f"{name} must be a boolean")
@@ -60,6 +69,7 @@ class ModelConfig:
             "channels": self.channels,
             "aux_opponent_policy": self.aux_opponent_policy,
             "aux_moves_left": self.aux_moves_left,
+            "global_pooling": self.global_pooling,
         }
 
 
@@ -178,6 +188,13 @@ class TrainingConfig:
     train_to_sample: float = 4.0
     learning_rate: float = 0.002
     weight_decay: float = 0.0001
+    learning_rate_schedule: str = "constant"
+    warmup_steps: int = 0
+    decay_steps: int = 0
+    final_learning_rate: float = 0.0
+    ema_decay: float = 0.0
+    value_mix: float = 0.0
+    gradient_clip: float = 0.0
 
     def __post_init__(self) -> None:
         _positive_ints(
@@ -185,15 +202,60 @@ class TrainingConfig:
             replay_samples=self.replay_samples,
             shard_size=self.shard_size,
         )
-        for name in ("train_to_sample", "learning_rate", "weight_decay"):
+        for name in (
+            "train_to_sample",
+            "learning_rate",
+            "weight_decay",
+            "final_learning_rate",
+            "ema_decay",
+            "value_mix",
+            "gradient_clip",
+        ):
             value = getattr(self, name)
             if (
                 type(value) not in (int, float)
                 or not math.isfinite(value)
                 or value < 0
-                or (name != "weight_decay" and value == 0)
+                or (
+                    name in ("train_to_sample", "learning_rate") and value == 0
+                )
             ):
                 raise ValueError(f"invalid {name}")
+        if self.ema_decay >= 1:
+            raise ValueError("ema_decay must be less than 1")
+        if self.value_mix > 1:
+            raise ValueError("value_mix must be at most 1")
+        self._validate_schedule()
+
+    def _validate_schedule(self) -> None:
+        _nonnegative_ints(
+            warmup_steps=self.warmup_steps, decay_steps=self.decay_steps
+        )
+        if self.learning_rate_schedule not in ("constant", "cosine"):
+            raise ValueError(
+                "learning_rate_schedule must be constant or cosine"
+            )
+        if self.learning_rate_schedule == "cosine":
+            if self.decay_steps <= max(1, self.warmup_steps):
+                raise ValueError("decay_steps must exceed warmup_steps and 1")
+            if self.final_learning_rate > self.learning_rate:
+                raise ValueError("final_learning_rate exceeds learning_rate")
+
+    def rate_at_step(self, step: int) -> float:
+        """Return the learning rate for the given one-based update step."""
+        if self.learning_rate_schedule == "constant":
+            return self.learning_rate
+        if step <= self.warmup_steps:
+            return self.learning_rate * (step / self.warmup_steps)
+        if step >= self.decay_steps:
+            return self.final_learning_rate
+        peak = max(1, self.warmup_steps)
+        progress = (step - peak) / (self.decay_steps - peak)
+        fraction = 0.5 * (1 + math.cos(math.pi * progress))
+        return (
+            self.final_learning_rate
+            + (self.learning_rate - self.final_learning_rate) * fraction
+        )
 
 
 @dataclass(frozen=True)

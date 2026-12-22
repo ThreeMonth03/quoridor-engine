@@ -9,6 +9,61 @@ core = pytest.importorskip("quoridor._core", reason="run make build first")
 config = importlib.import_module("quoridor.nn.config")
 
 
+def test_cosine_learning_rate_uses_absolute_steps():
+    settings = config.TrainingConfig(
+        learning_rate=0.008,
+        learning_rate_schedule="cosine",
+        warmup_steps=2,
+        decay_steps=6,
+        final_learning_rate=0.002,
+    )
+    assert settings.rate_at_step(1) == 0.004
+    assert settings.rate_at_step(2) == 0.008
+    assert settings.rate_at_step(4) == pytest.approx(0.005)
+    assert settings.rate_at_step(6) == settings.rate_at_step(100) == 0.002
+    without_warmup = config.TrainingConfig(
+        learning_rate_schedule="cosine", decay_steps=3
+    )
+    assert without_warmup.rate_at_step(1) == without_warmup.learning_rate
+
+
+@pytest.mark.parametrize(
+    ("fields", "message"),
+    [
+        ({"learning_rate_schedule": "step"}, "learning_rate_schedule"),
+        ({"warmup_steps": -1}, "warmup_steps"),
+        ({"decay_steps": 2.5}, "decay_steps"),
+        (
+            {
+                "learning_rate_schedule": "cosine",
+                "warmup_steps": 2,
+                "decay_steps": 2,
+            },
+            "decay_steps must exceed",
+        ),
+        (
+            {
+                "learning_rate_schedule": "cosine",
+                "decay_steps": 5,
+                "final_learning_rate": 1,
+            },
+            "final_learning_rate exceeds learning_rate",
+        ),
+        ({"ema_decay": 1}, "ema_decay must be less than 1"),
+        ({"value_mix": 1.1}, "value_mix must be at most 1"),
+        ({"gradient_clip": float("inf")}, "invalid gradient_clip"),
+    ],
+)
+def test_rejects_invalid_training_options(fields, message):
+    with pytest.raises(ValueError, match=message):
+        config.TrainingConfig(**fields)
+
+
+def test_global_pooling_must_be_a_nonnegative_integer():
+    with pytest.raises(ValueError, match="global_pooling.*integer"):
+        config.ModelConfig(global_pooling=True)
+
+
 def test_curriculum_toml_resolves_defaults_and_per_size_settings(
     tmp_path, monkeypatch
 ):
