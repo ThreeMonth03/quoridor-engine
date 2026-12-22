@@ -1,0 +1,37 @@
+name: Main failure alert
+
+on:
+  workflow_run:
+    workflows: [CI, Nightly]
+    branches: [main]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: main-failure-alert
+  cancel-in-progress: false
+
+jobs:
+  alert:
+    if: >-
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      (github.event.workflow_run.event == 'push' ||
+       github.event.workflow_run.event == 'schedule' ||
+       github.event.workflow_run.event == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - name: Check out source
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Update the main failure issue
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -I -B contrib/ci/alert.py

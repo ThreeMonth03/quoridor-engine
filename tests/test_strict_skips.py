@@ -26,14 +26,13 @@ def project(tmp_path: Path) -> Path:
 
 
 def run_pytest(
-    project: Path, source: str, *args: str, strict: bool = True
+    project: Path, source: str, *args: str, mode: str = "1"
 ) -> subprocess.CompletedProcess[str]:
     _ = (project / "tests/test_sample.py").write_text(source, encoding="utf-8")
     return subprocess.run(
         [sys.executable, "-m", "pytest", "-q", *args],
         cwd=project,
-        env=os.environ
-        | {"CI": "true", "QUORIDOR_STRICT_SKIPS": "1" if strict else "0"},
+        env=os.environ | {"CI": "true", "QUORIDOR_STRICT_SKIPS": mode},
         capture_output=True,
         text=True,
         timeout=30,
@@ -63,13 +62,35 @@ def test_reviewed_test_with_different_skip_reason_fails(project: Path) -> None:
     )
 
 
-@pytest.mark.parametrize("strict", [False, True], ids=["local", "ci"])
-def test_missing_import_at_collection(project: Path, strict: bool) -> None:
+@pytest.mark.parametrize(
+    "body", ["pytest.skip('Reviewed skip')", "pytest.xfail('Known failure')"]
+)
+def test_no_skips_mode_rejects_skipped_reports(
+    project: Path, body: str
+) -> None:
+    result = run_pytest(
+        project, f"import pytest\ndef test_allowed(): {body}\n", mode="all"
+    )
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert f"Unexpected skip in {ALLOWED}" in result.stdout
+
+
+def test_no_skips_mode_passes_without_reviewed_cases(project: Path) -> None:
+    result = run_pytest(project, "def test_sample(): pass\n", mode="all")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "1 passed" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "mode", ["0", "1", "all"], ids=["local", "ci", "nightly"]
+)
+def test_missing_import_at_collection(project: Path, mode: str) -> None:
     source = "import pytest\npytest.importorskip('unavailable_for_ci_test')\n"
     _ = (project / "tests/test_other.py").write_text(
         "def test_other(): pass\n", encoding="utf-8"
     )
-    result = run_pytest(project, source, strict=strict)
+    result = run_pytest(project, source, mode=mode)
+    strict = mode != "0"
     assert result.returncode == (2 if strict else 0), (
         result.stdout + result.stderr
     )

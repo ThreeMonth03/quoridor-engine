@@ -1,5 +1,7 @@
+import os
 import random
-from itertools import product
+from collections.abc import Iterator
+from itertools import cycle, islice, product
 
 import pytest
 
@@ -9,9 +11,10 @@ _core = pytest.importorskip(
     "quoridor._core", reason="quoridor._core is unavailable (run make build)"
 )
 
-SEED = 60326
+DEFAULT_SEED = 60326
 WALL_COUNTS = (0, 1, 2, 5, 10, 20)
 GAMES_PER_CONFIG = {3: 40, 4: 22, 5: 12, 6: 6, 7: 2, 8: 1, 9: 1}
+DEFAULT_GAMES = sum(GAMES_PER_CONFIG.values()) * len(WALL_COUNTS) * 4
 
 
 def _select_action(
@@ -100,20 +103,36 @@ def _play_game(
         diagonal_jumps += new_column != old_column and new_row != old_row
 
 
-def test_random_games(capsys: pytest.CaptureFixture[str]) -> None:
-    games = passes = diagonal_jumps = 0
+def _game_configs() -> Iterator[tuple[rules.Config, bool]]:
     for size, repetitions in GAMES_PER_CONFIG.items():
         for players, walls, limit in product((2, 4), WALL_COUNTS, (0, 12)):
             config = rules.Config(size, players, walls, limit)
             for repeat in range(repetitions):
-                game_passes, game_diagonals = _play_game(
-                    config, SEED + games, favor_walls=repeat % 2 == 0
-                )
-                games += 1
-                passes += game_passes
-                diagonal_jumps += game_diagonals
+                yield config, repeat % 2 == 0
 
-    assert games >= 2000
+
+def test_random_games(capsys: pytest.CaptureFixture[str]) -> None:
+    seed = int(os.environ.get("QUORIDOR_RANDOM_SEED", str(DEFAULT_SEED)))
+    games = int(os.environ.get("QUORIDOR_RANDOM_GAMES", str(DEFAULT_GAMES)))
+    assert games >= 2000, "QUORIDOR_RANDOM_GAMES must be at least 2000"
+    with capsys.disabled():
+        print(f"\nRandom differential test seed {seed}, {games} games")
+        print(
+            f"Repeat with QUORIDOR_RANDOM_SEED={seed} "
+            f"QUORIDOR_RANDOM_GAMES={games} python -m pytest -q "
+            "tests/differential/test_random_games.py::test_random_games",
+            flush=True,
+        )
+
+    passes = diagonal_jumps = 0
+    configs = islice(cycle(_game_configs()), games)
+    for index, (config, favor_walls) in enumerate(configs):
+        game_passes, game_diagonals = _play_game(
+            config, seed + index, favor_walls
+        )
+        passes += game_passes
+        diagonal_jumps += game_diagonals
+
     assert passes > 0, "The random games did not exercise a forced pass"
     assert diagonal_jumps > 0, (
         "The random games did not exercise a diagonal jump"
