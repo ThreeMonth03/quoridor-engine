@@ -192,6 +192,25 @@ It selects the move by the final Gumbel score and uses the completed-Q
 improved policy as the training target. `temperature_plies` applies to
 PUCT. Fast searches contribute no training samples with either root rule.
 
+Set `self_play.solve_races = true` to solve two-player positions after
+both players run out of walls. Search uses the exact outcome for those
+leaves. Self-play ends when it reaches a solved race and counts the plies
+to the outcome under best play, including the ply limit for a draw. An
+unlimited draw ends at the current ply. Race solving defaults to off in
+self-play and is always on in the neural engine.
+
+Set `self_play.opening_plies = N` to draw an opening length uniformly
+from zero to `N` in each game. Each opening move is uniform among the
+legal moves that keep the game unfinished and, with race solving on,
+unsolved. The opening stops early if no such move is available. Opening
+plies count toward game length and the ply limit. Recording and search
+start after the opening. The default is zero.
+
+Every recorded sample includes `root_value`, five probabilities in
+`value_category` order. For two players, the search value `v` from the
+seat to move gives `((1+v)/2, (1-v)/2, 0, 0, 0)`. For four players, the
+four relative shares are followed by zero.
+
 `ab-5x5-gumbel.toml` and `ab-5x5-puct.toml` compare the root rules over
 40 generations with the same seed and 16 full / 4 fast visits. Start
 each in its own run directory.

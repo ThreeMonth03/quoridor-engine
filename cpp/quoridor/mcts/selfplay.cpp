@@ -1,5 +1,6 @@
 #include <quoridor/mcts/selfplay.hpp>
 
+#include <quoridor/mcts/race.hpp>
 #include <quoridor/mcts/tree.hpp>
 
 #include <algorithm>
@@ -21,39 +22,101 @@ struct RecordedPosition
     SelfPlaySample sample;
 }; /* end struct RecordedPosition */
 
+GameState random_opening(GameState state, const SelfPlayConfig & config, std::mt19937_64 & rng)
+{
+    if (config.opening_plies == 0)
+    {
+        return state;
+    }
+    const int plies = std::uniform_int_distribution(0, config.opening_plies)(rng);
+    for (int ply = 0; ply < plies; ++ply)
+    {
+        ActionList legal;
+        ActionList candidates;
+        state.legal_actions(legal);
+        for (const auto action : legal)
+        {
+            auto next = state;
+            next.apply(action);
+            if (!next.is_terminal() && !(config.solve_races && detail::is_pawn_race(next)))
+            {
+                candidates.push_back(action);
+            }
+        }
+        if (candidates.empty())
+        {
+            break;
+        }
+        state.apply(candidates[std::uniform_int_distribution<std::size_t>(0, candidates.size() - 1)(rng)]);
+    }
+    return state;
+}
+
+std::array<float, nn::VALUE_CATEGORIES> relative_value(const GameState & state, const mcts::seat_values_type & values)
+{
+    if (state.config().players == 2)
+    {
+        const auto value = values[state.current_player()];
+        return {(1.0F + value) / 2.0F, (1.0F - value) / 2.0F, 0.0F, 0.0F, 0.0F};
+    }
+    std::array<float, nn::VALUE_CATEGORIES> relative{};
+    for (int seat = 0; seat < state.config().players; ++seat)
+    {
+        relative[nn::value_index(state, seat)] = values[seat];
+    }
+    return relative;
+}
+
 class Game
 {
 public:
-    Game(const SelfPlayConfig & config, int game_id, std::uint64_t seed);
+    Game(const SelfPlayConfig & config, int game_id, std::uint64_t seed, detail::RaceCache * races);
     Game(const Game &) = delete;
     Game(Game &&) = delete;
     Game & operator=(const Game &) = delete;
     Game & operator=(Game &&) = delete;
     ~Game() = default;
 
-    void start_turn(const SelfPlayConfig & config, const GameState & state);
+    bool start(const SelfPlayConfig & config, std::vector<SelfPlayResult> & ready);
     bool reached_budget() const { return m_tree.visits() == m_budget; }
     bool can_select() const { return m_tree.visits() + m_tree.pending_visits() < m_budget; }
     bool finish_turn(const SelfPlayConfig & config, std::vector<SelfPlayResult> & ready);
     detail::Tree & tree() { return m_tree; }
 
 private:
+    void start_turn(const SelfPlayConfig & config, const GameState & state);
     void record();
+    void finish(const SelfPlayConfig & config, std::vector<SelfPlayResult> & ready, int winner, std::uint64_t end_ply);
 
     int m_game_id;
     std::mt19937_64 m_rng;
     detail::Tree m_tree;
+    detail::RaceCache * m_races;
     int m_budget = 0;
     bool m_full = false;
     std::vector<RecordedPosition> m_history;
 }; /* end class Game */
 
-Game::Game(const SelfPlayConfig & config, int game_id, std::uint64_t seed)
+Game::Game(const SelfPlayConfig & config, int game_id, std::uint64_t seed, detail::RaceCache * races)
     : m_game_id(game_id)
     , m_rng(seed)
-    , m_tree(GameState::initial(config.game), config.search)
+    , m_tree(GameState::initial(config.game), config.search, races)
+    , m_races(races)
 {
     m_tree.reserve(1 + config.full_visits);
+}
+
+bool Game::start(const SelfPlayConfig & config, std::vector<SelfPlayResult> & ready)
+{
+    const auto & initial = m_tree.state();
+    if (m_races != nullptr && detail::is_pawn_race(initial))
+    {
+        const auto result = m_races->result(initial);
+        finish(config, ready, result.winner, result.end_ply);
+        return true;
+    }
+    start_turn(config, random_opening(initial, config, m_rng));
+    return false;
 }
 
 void Game::start_turn(const SelfPlayConfig & config, const GameState & state)
@@ -81,6 +144,7 @@ void Game::record()
         .policy = std::vector<float>(policy_length),
         .opponent_policy = {},
         .opponent_legal_mask = {},
+        .root_value = relative_value(state, m_tree.root_value()),
         .players = state.config().players,
         .game_id = m_game_id,
         .ply = state.ply(),
@@ -119,26 +183,35 @@ bool Game::finish_turn(const SelfPlayConfig & config, std::vector<SelfPlayResult
     state.apply(action);
     if (state.is_terminal())
     {
-        const int winner = state.winner();
-        SelfPlayResult result{
-            .game_id = m_game_id,
-            .plies = state.ply(),
-            .winner = winner == -1 ? std::nullopt : std::optional(winner),
-            .samples = {},
-        };
-        result.samples.reserve(m_history.size());
-        auto & finished = ready.emplace_back(std::move(result));
-        const int normalizer = config.game.max_plies > 0 ? config.game.max_plies : 16 * config.game.size;
-        for (auto & position : m_history)
-        {
-            position.sample.value_category = nn::value_index(position.state, winner);
-            position.sample.moves_left = static_cast<float>(finished.plies - position.sample.ply) / static_cast<float>(normalizer);
-            finished.samples.push_back(std::move(position.sample));
-        }
+        finish(config, ready, state.winner(), state.ply());
+        return true;
+    }
+    if (m_races != nullptr && detail::is_pawn_race(state))
+    {
+        const auto result = m_races->result(state);
+        finish(config, ready, result.winner, result.end_ply);
         return true;
     }
     start_turn(config, state);
     return false;
+}
+
+void Game::finish(const SelfPlayConfig & config, std::vector<SelfPlayResult> & ready, int winner, std::uint64_t end_ply)
+{
+    auto & finished = ready.emplace_back(SelfPlayResult{
+        .game_id = m_game_id,
+        .plies = end_ply,
+        .winner = winner == -1 ? std::nullopt : std::optional(winner),
+        .samples = {},
+    });
+    finished.samples.reserve(m_history.size());
+    const int normalizer = config.game.max_plies > 0 ? config.game.max_plies : 16 * config.game.size;
+    for (auto & position : m_history)
+    {
+        position.sample.value_category = nn::value_index(position.state, winner);
+        position.sample.moves_left = static_cast<float>(end_ply - position.sample.ply) / static_cast<float>(normalizer);
+        finished.samples.push_back(std::move(position.sample));
+    }
 }
 
 } /* end anonymous namespace */
@@ -160,6 +233,7 @@ public:
 
 private:
     SelfPlayConfig m_config;
+    std::optional<detail::RaceCache> m_races;
     std::vector<std::unique_ptr<Game>> m_active;
     std::size_t m_cursor = 0;
     detail::Batch m_batch;
@@ -176,11 +250,18 @@ SelfPlayPool::Impl::Impl(const SelfPlayConfig & config, int games, std::uint64_t
         throw std::invalid_argument("games must be positive");
     }
     m_active.reserve(games);
+    if (config.solve_races)
+    {
+        m_races.emplace();
+    }
     std::mt19937_64 rng(seed);
     for (int game = 0; game < games; ++game)
     {
-        auto & entry = m_active.emplace_back(std::make_unique<Game>(config, game, rng()));
-        entry->start_turn(config, entry->tree().state());
+        auto entry = std::make_unique<Game>(config, game, rng(), m_races ? &*m_races : nullptr);
+        if (!entry->start(config, m_ready))
+        {
+            m_active.push_back(std::move(entry));
+        }
     }
 }
 
@@ -272,6 +353,10 @@ void SelfPlayConfig::validate() const
     if (gumbel_actions < 1)
     {
         throw std::invalid_argument("gumbel_actions must be positive");
+    }
+    if (opening_plies < 0)
+    {
+        throw std::invalid_argument("opening_plies must be nonnegative");
     }
 }
 

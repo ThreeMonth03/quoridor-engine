@@ -8,6 +8,8 @@
 namespace quoridor::mcts::detail
 {
 
+class RaceCache;
+
 struct Selection
 {
     std::optional<GameState> leaf;
@@ -19,7 +21,7 @@ struct Selection
 class Tree
 {
 public:
-    Tree(const GameState & state, SearchConfig config);
+    Tree(const GameState & state, SearchConfig config, RaceCache * races = nullptr);
     Tree(const Tree &) = delete;
     Tree(Tree &&) noexcept = default;
     Tree & operator=(const Tree &) = delete;
@@ -35,7 +37,7 @@ public:
     void reserve(int nodes);
     void reset(const GameState & state, std::mt19937_64 * noise_rng);
     void reset_gumbel(const GameState & state, std::mt19937_64 & rng, int budget, int action_limit);
-    Selection select(bool revisit_terminal = true);
+    Selection select(bool revisit_exact = true);
     void write_mask(int node, std::span<std::uint8_t> mask) const;
     void validate_logits(int node, std::span<const float> logits) const;
     void evaluate(int node, const GameState & state, std::span<const float> logits, std::span<const float> probs);
@@ -62,7 +64,8 @@ private:
         int parent = -1;
         int visits = 0;
         int pending = 0;
-        // A pending leaf, a terminal leaf visited in a depth-only search,
+        std::optional<int> race_winner;
+        // A pending leaf, an exact leaf visited in a depth-only search,
         // or an internal node whose children are all blocked.
         bool blocked = false;
     }; /* end struct Node */
@@ -110,6 +113,7 @@ private:
 
     GameState m_state;
     SearchConfig m_config;
+    RaceCache * m_races;
     std::vector<Node> m_nodes;
     std::vector<Edge> m_edges;
     seat_values_type m_root_evaluation{};

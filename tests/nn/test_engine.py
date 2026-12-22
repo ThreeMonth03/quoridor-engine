@@ -125,6 +125,18 @@ def test_stop_interrupts_long_search_and_returns_legal_move(nn_command):
         engine.stop()
 
 
+def test_nn_engine_reports_a_solved_race(nn_command):
+    with Engine(nn_command) as engine:
+        engine.newgame(size=3, walls=0, max_plies=2)
+        engine.play("b2")
+        reports = []
+        assert engine.go(nodes=800, on_info=reports.append) == "b1"
+        (report,) = reports
+        assert report.depth == 1 and report.nodes == 0
+        assert report.score_type == "cp" and report.score == 100
+        assert report.pv == ("b1",)
+
+
 @pytest.mark.parametrize(
     "device",
     [

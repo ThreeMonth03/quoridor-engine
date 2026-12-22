@@ -236,6 +236,122 @@ def test_fast_only_results_are_drained_in_completion_order():
 
 
 @pytest.mark.parametrize("root", ["puct", "gumbel"])
+@pytest.mark.parametrize(("limit", "winner"), [(9, None), (10, 1), (0, 1)])
+def test_self_play_counts_the_solved_race_tail(root, limit, winner):
+    config = _core.SelfPlayConfig(
+        size=5,
+        walls=1,
+        max_plies=limit,
+        full_visits=1,
+        full_probability=1,
+        root=root,
+        solve_races=True,
+    )
+    initial = _core.GameState(5, 2, 1, limit)
+    first = initial.copy()
+    first.apply("a1h")
+    priors = [(initial, "a1h"), (first, "d4h")]
+
+    def scripted(features, mask):
+        logits, values = uniform(features, mask)
+        for row, planes in enumerate(features):
+            assert planes[10:12].any(), "the race needs no evaluation"
+            for state, action in priors:
+                if np.array_equal(planes, state.features()):
+                    logits[row].fill(-np.inf)
+                    logits[row, state.action_index(action)] = 0
+                    break
+        return logits, values
+
+    batches, (game,) = play_pool(
+        _core.SelfPlayPool(config, 1, 43), 5, scripted, results=True
+    )
+    assert sum(batches) == 3
+    assert game["plies"] == (9 if winner is None else 10)
+    assert game["winner"] == winner
+    assert [sample["ply"] for sample in game["samples"]] == [0, 1]
+    for sample, (state, _) in zip(game["samples"], priors, strict=True):
+        assert sample["value_category"] == _core.value_index(state, winner)
+        assert sample["moves_left"] == pytest.approx(
+            (game["plies"] - state.ply) / (limit or 16 * 5)
+        )
+    expected = [0.5, 0.5, 0, 0, 0] if winner is None else [1, 0, 0, 0, 0]
+    np.testing.assert_array_equal(game["samples"][-1]["root_value"], expected)
+
+
+def test_self_play_finishes_an_initial_race_without_search_or_opening():
+    config = _core.SelfPlayConfig(
+        size=3, walls=0, solve_races=True, opening_plies=10
+    )
+    pool = _core.SelfPlayPool(config, 1, 89)
+    assert pool.collect(*batch_buffers(3, 1)) == 0
+    assert pool.done()
+    assert pool.take_results() == [
+        {"game_id": 0, "plies": 4, "winner": 1, "samples": []}
+    ]
+
+
+def test_random_openings_record_only_unsolved_positions():
+    config = _core.SelfPlayConfig(
+        size=3,
+        walls=1,
+        opening_plies=5,
+        solve_races=True,
+        max_plies=6,
+        full_visits=1,
+        full_probability=1,
+    )
+    pool = _core.SelfPlayPool(config, 60, 53)
+    batches, games = play_pool(pool, 3, uniform, results=True)
+    lengths = set()
+    for game in games:
+        samples = game["samples"]
+        lengths.add(samples[0]["ply"])
+        for sample in samples:
+            assert sample["ply"] < game["plies"] <= 6
+            assert sample["features"][10:12].any()
+            assert sample["legal_mask"].any()
+    assert lengths == set(range(6))
+    assert sum(batches) <= 2 * sum(len(game["samples"]) for game in games)
+
+
+@pytest.mark.parametrize(
+    ("players", "prediction", "expected"),
+    [
+        (2, [0.625, 0.125, 0, 0, 0.25], [0.25, 0.75, 0, 0, 0]),
+        (
+            4,
+            [0.125, 0.25, 0.375, 0, 0.25],
+            [0.0625, 0.1875, 0.3125, 0.4375, 0],
+        ),
+    ],
+)
+def test_sample_root_value_uses_the_search_value_in_relative_seat_order(
+    players, prediction, expected
+):
+    config = _core.SelfPlayConfig(
+        size=5,
+        players=players,
+        walls=1,
+        max_plies=2,
+        full_visits=1,
+        full_probability=1,
+    )
+
+    def evaluate(features, mask):
+        logits, values = uniform(features, mask)
+        values[:] = prediction
+        return logits, values
+
+    _, (first, last) = play_pool(
+        _core.SelfPlayPool(config, 1, 50), 5, evaluate
+    )
+    np.testing.assert_array_equal(first["root_value"], expected)
+    assert last["value_category"] == 4
+    assert last["root_value"].shape == (5,)
+
+
+@pytest.mark.parametrize("root", ["puct", "gumbel"])
 def test_seeded_playout_caps_record_only_full_searches(root):
     def run(probability):
         config = _core.SelfPlayConfig(
@@ -318,7 +434,7 @@ def test_search_requires_a_limit_or_stop_and_rejects_nonpositive_limits(
 
 
 def test_search_depth_does_not_count_plies_already_played():
-    state = _core.GameState(5, 2, 0)
+    state = _core.GameState(5, 2, 1)
     state.apply("c2")
     reports = []
     action, counts, _, pv = _core.search(
@@ -382,7 +498,7 @@ def test_preset_stop_returns_the_highest_prior_legal_action():
 
 
 def test_search_progress_respects_cadence_and_reports_the_final_result():
-    state = _core.GameState(5, 2, 0)
+    state = _core.GameState(5, 2, 1)
     reports = []
     interval = 20
 

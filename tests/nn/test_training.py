@@ -334,7 +334,8 @@ def test_legacy_checkpoint_loads_for_evaluation_and_resume(tmp_path):
     legacy_config["self_play"] = {
         name: value
         for name, value in current["config"]["self_play"].items()
-        if name not in ("root", "gumbel_actions")
+        if name
+        not in ("root", "gumbel_actions", "solve_races", "opening_plies")
     }
     legacy = current | {"config": legacy_config}
     state = example()

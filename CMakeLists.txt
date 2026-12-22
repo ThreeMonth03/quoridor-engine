@@ -52,6 +52,7 @@ set_target_properties(quoridor_nn PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 add_library(quoridor_mcts STATIC
     cpp/quoridor/mcts/mcts.cpp
+    cpp/quoridor/mcts/race.cpp
     cpp/quoridor/mcts/selfplay.cpp
 )
 target_link_libraries(quoridor_mcts PUBLIC quoridor_nn)

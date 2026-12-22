@@ -25,6 +25,10 @@ class _Sample(TypedDict):
     opponent_legal_mask: _ByteArray | None
     moves_left: float
     value_category: int
+    # Five probabilities in value_category order. For two players, a relative
+    # value v gives ((1+v)/2, (1-v)/2, 0, 0, 0). For four, the four relative
+    # shares are followed by zero.
+    root_value: _FloatArray
     players: int
     full_search: bool
     game_id: int
@@ -104,6 +108,8 @@ class SelfPlayConfig:
         fpu_reduction: SupportsFloat = 0.25,
         root: str = "puct",
         gumbel_actions: SupportsIndex = 16,
+        solve_races: bool = False,
+        opening_plies: SupportsIndex = 0,
     ) -> None: ...
 
 class SelfPlayPool:

@@ -24,6 +24,8 @@ struct SelfPlayConfig
     int temperature_plies = 15;
     RootRule root = RootRule::PUCT;
     int gumbel_actions = 16;
+    bool solve_races = false;
+    int opening_plies = 0;
 
     void validate() const;
 }; /* end struct SelfPlayConfig */
@@ -35,6 +37,7 @@ struct SelfPlaySample
     std::vector<float> policy;
     std::vector<float> opponent_policy;
     std::vector<std::uint8_t> opponent_legal_mask;
+    std::array<float, 5> root_value{};
     float moves_left = 0.0F;
     int value_category = -1;
     int players = 0;

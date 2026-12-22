@@ -93,12 +93,16 @@ sizes = [7, 5]
 size_weights = [3, 1]
 walls = [0, 6]
 max_plies = [6, 4]
+solve_races = true
+opening_plies = 3
 """,
         encoding="ascii",
     )
     settings = config.load_config(path).self_play
     assert settings.board_sizes == (7, 5)
     assert settings.size_weights == (3, 1)
+    assert all(entry["solve_races"] for entry in configs)
+    assert all(entry["opening_plies"] == 3 for entry in configs)
     assert [
         (entry["size"], entry["walls"], entry["max_plies"])
         for entry in configs
@@ -140,6 +144,7 @@ def test_single_size_settings_keep_existing_values():
     assert defaults.board_sizes == (3,)
     assert defaults.walls is None
     assert defaults.max_plies == 48
+    assert not defaults.solve_races and defaults.opening_plies == 0
     path = Path(config.__file__).parent / "configs" / "5x5.toml"
     settings = config.load_config(path).self_play
     assert settings.board_sizes == (5,)
@@ -149,6 +154,27 @@ def test_single_size_settings_keep_existing_values():
         2,
         2048,
     )
+
+
+@pytest.mark.parametrize(
+    ("fields", "error"),
+    [
+        ({"opening_plies": -1}, "opening_plies must be a nonnegative integer"),
+        (
+            {"opening_plies": True},
+            "opening_plies must be a nonnegative integer",
+        ),
+        ({"solve_races": 1}, "solve_races must be a boolean"),
+    ],
+)
+def test_rejects_invalid_race_and_opening_settings(fields, error):
+    with pytest.raises(ValueError, match=error):
+        config.SelfPlayConfig(**fields)
+
+
+def test_native_opening_limit_must_be_nonnegative():
+    with pytest.raises(ValueError, match="opening_plies must be nonnegative"):
+        core.SelfPlayConfig(opening_plies=-1)
 
 
 def test_inference_toml_uses_configured_or_default_buckets(tmp_path):

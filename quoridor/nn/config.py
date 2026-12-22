@@ -94,6 +94,8 @@ class SelfPlayConfig:
     size_weights: tuple[float, ...] | None = None
     root: str = "puct"
     gumbel_actions: int = 16
+    solve_races: bool = False
+    opening_plies: int = 0
 
     def __post_init__(self) -> None:
         _positive_ints(
@@ -104,6 +106,10 @@ class SelfPlayConfig:
         )
         if self.pools > self.games:
             raise ValueError("pools cannot exceed games")
+        if type(self.solve_races) is not bool:
+            raise ValueError("solve_races must be a boolean")
+        if type(self.opening_plies) is not int or self.opening_plies < 0:
+            raise ValueError("opening_plies must be a nonnegative integer")
         if self.sizes is None:
             if self.size_weights is not None:
                 raise ValueError("size_weights requires sizes")
