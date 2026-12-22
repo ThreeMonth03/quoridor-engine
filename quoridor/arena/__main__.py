@@ -84,7 +84,7 @@ def main() -> None:
                 encoding="ascii",
                 newline="\n",
             )
-    except (ArenaSetupError, OSError, ValueError) as error:
+    except (ArenaSetupError, OSError, TypeError, ValueError) as error:
         parser.error(str(error))
     _print_table(ratings, counts, played)
     print("\nGame end reasons")

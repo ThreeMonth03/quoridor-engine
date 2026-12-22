@@ -37,6 +37,7 @@ test: gtest
 	+$(MAKE) jstest
 
 lint: lint-coverage
+	$(SOURCE_CHECKS) suppressions
 	$(PYTHON) contrib/lint/check_layers.py
 	$(SOURCE_CHECKS) lint --clang-format "$(CLANG_FORMAT)" --node "$(NODE)"
 	$(RUFF) check

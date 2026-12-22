@@ -240,6 +240,7 @@ class Engine:
         try:
             self.identity = self.qtp()
         except BaseException:
+            # Release the subprocess even if the handshake is interrupted.
             self.close()
             raise
 
@@ -467,6 +468,7 @@ class Engine:
                         try:
                             on_info(info)
                         except BaseException:
+                            # A stopped reader can leave responses queued.
                             self._broken = True
                             raise
                 case _:

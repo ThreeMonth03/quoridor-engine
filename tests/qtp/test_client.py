@@ -61,15 +61,19 @@ def test_timeout_and_forced_shutdown():
 
 
 def test_engine_crash_is_reported():
-    with Engine([*_STUB, "crash"]) as engine:
-        with pytest.raises(QtpError, match="Engine exited"):
-            engine.go()
+    with (
+        Engine([*_STUB, "crash"]) as engine,
+        pytest.raises(QtpError, match="Engine exited"),
+    ):
+        engine.go()
 
 
 def test_timeout_includes_writing_a_long_command():
-    with Engine([*_STUB, "no_read"], timeout=0.5) as engine:
-        with pytest.raises(QtpError, match="Timed out sending 'position'"):
-            engine.position(["e2"] * 100_000)
+    with (
+        Engine([*_STUB, "no_read"], timeout=0.5) as engine,
+        pytest.raises(QtpError, match="Timed out sending 'position'"),
+    ):
+        engine.position(["e2"] * 100_000)
     assert engine._process.poll() < 0
 
 

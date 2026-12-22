@@ -3,7 +3,9 @@
 import argparse
 import shlex
 import sys
+from contextlib import suppress
 from pathlib import Path
+from pickle import UnpicklingError
 
 from quoridor.ui.probability import (
     DEFAULT_ANALYSIS_THREADS,
@@ -30,13 +32,19 @@ def _network_command(path: Path, requested_device: str) -> list[str]:
             checkpoint = torch.load(
                 path, map_location="cpu", weights_only=True
             )
-        except Exception:
+        except (EOFError, OSError, RuntimeError, UnpicklingError, ValueError):
             # torch's message suggests unsafe loading; do not repeat it.
             raise ValueError("not a training checkpoint") from None
         Evaluator.from_checkpoint(checkpoint, torch.device("cpu"))
         device = resolve_device(requested_device)
-    except Exception as error:
-        # Checkpoint parsing and model loading can raise different errors.
+    except (
+        ImportError,
+        KeyError,
+        OSError,
+        RuntimeError,
+        TypeError,
+        ValueError,
+    ) as error:
         message = " ".join(str(error).splitlines())
         raise SystemExit(
             f"Could not load network checkpoint {str(path)!r}: {message}"
@@ -111,10 +119,8 @@ def main() -> None:
         print(
             f"Serving on http://{args.host}:{server.server_port}", flush=True
         )
-        try:
+        with suppress(KeyboardInterrupt):
             server.serve_forever()
-        except KeyboardInterrupt:
-            pass
 
 
 if __name__ == "__main__":

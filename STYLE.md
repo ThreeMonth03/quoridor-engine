@@ -76,9 +76,23 @@ These conventions follow [SOLVCON STYLE.md](https://github.com/solvcon/solvcon/b
   the C++ binding.
 
 The Ruff settings in `pyproject.toml` enable `E4`, `E7`, `E9`, `F`, `E501`,
-`B`, import order (`I`), naming (`N`), modern syntax for Python 3.12 (`UP`)
-and McCabe complexity at a limit of 10 (`C901`). When code exceeds the
-limit, split it by responsibility. Do not add `noqa` or broad rule exclusions.
+`B`, `I`, `N`, `UP`, `BLE`, `DTZ`, `PLE`, `PGH`, `C4`, `RET`, `PIE`, `ARG`,
+`SIM`, `TRY`, `PTH`, `PLW`, `PERF`, `LOG`, `G`, `ASYNC`, `NPY`, `FURB`,
+and `ERA`. The individual rules are `C901`, `PLR0913`, `RUF006`, `RUF008`,
+`RUF012`, `RUF024`, `RUF100`, `S102`, `S113`, `S307`, `S602`, `S604`,
+`S608`, `INT001`, `INT002`, and `INT003`. McCabe complexity is limited to
+10 and functions may take up to seven arguments. When code exceeds a limit,
+split it by responsibility.
+
+- `TRY003` stays off so an exception can include a clear message at the
+  point where it is raised.
+- `TRY301` stays off because local validation can share the error handler
+  for the operation it guards.
+- `S101` stays off so tests can use `assert`.
+
+`make lint` runs `contrib/lint/check_sources.py suppressions` to reject
+`noqa` and other inline lint, type, formatting, and coverage suppressions in
+tracked source files. Fix the reported issue in the source.
 
 ## JavaScript
 

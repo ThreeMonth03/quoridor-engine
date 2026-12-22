@@ -128,7 +128,7 @@ class _SearchRequest:
 class _Session:
     def __init__(self, evaluate: Evaluator) -> None:
         self.evaluate = evaluate
-        self.game = dict(size=9, players=2, walls=10, max_plies=0)
+        self.game = {"size": 9, "players": 2, "walls": 10, "max_plies": 0}
         self.state = _core.GameState(**self.game)
         self.history: list[tuple[str, _core.GameState]] = []
         self.player = "search"
@@ -141,8 +141,8 @@ class _Session:
 
     def _read_commands(self) -> None:
         try:
-            for line in sys.stdin:
-                line = line.removesuffix("\n")
+            for raw_line in sys.stdin:
+                line = raw_line.removesuffix("\n")
                 if not line:
                     continue
                 with self.ready:

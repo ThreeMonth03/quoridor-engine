@@ -51,7 +51,7 @@ class _PipeEndpoint:
         while pending:
             pending = pending[self.writer.write(pending) :]
 
-    def shutdown(self, how: int) -> None:
+    def shutdown(self, _how: int) -> None:
         self.close()
 
     def close(self) -> None:
@@ -103,7 +103,12 @@ class Client:
     def new(self, size: int, walls: int, seats: list[dict]) -> dict:
         status, body, _ = self.request(
             "/api/games",
-            dict(size=size, players=len(seats), walls=walls, seats=seats),
+            {
+                "size": size,
+                "players": len(seats),
+                "walls": walls,
+                "seats": seats,
+            },
         )
         assert status == 201, body
         return body

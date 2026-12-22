@@ -153,6 +153,7 @@ class Evaluator:
         self, features: np.ndarray, legal_mask: np.ndarray
     ) -> Evaluation:
         # Native search uses legal_mask to normalize the policy logits.
+        del legal_mask
         inputs = self._pad(feature_tensor(features, self.device, self.dtype))
         if self.compiled:
             torch.compiler.cudagraph_mark_step_begin()
