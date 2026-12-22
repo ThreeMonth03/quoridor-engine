@@ -34,7 +34,7 @@ jobs:
         with:
           node-version: "24.19.0"
       - name: Install CI tools
-        run: python -m pip install -r contrib/ci/requirements.txt
+        run: python -m pip install --require-hashes -r contrib/ci/requirements.txt
       - name: Build Release and run tests
         env:
           QUORIDOR_ENGINE: build/release/bin/quoridor_engine
@@ -56,7 +56,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install CI tools
-        run: python -m pip install -r contrib/ci/requirements.txt
+        run: python -m pip install --require-hashes -r contrib/ci/requirements.txt
       - name: Measure coverage and check changed lines
         env:
           COVERAGE_BASE: ${{ github.event.pull_request.base.sha }}
@@ -74,8 +74,8 @@ jobs:
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.12"
-      - name: Install binding test tools
-        run: python -m pip install -c contrib/ci/requirements.txt pybind11 pytest numpy
+      - name: Install CI tools
+        run: python -m pip install --require-hashes -r contrib/ci/requirements.txt
       - name: Run AddressSanitizer and UndefinedBehaviorSanitizer tests
         run: make -j4 asan
       - name: Run ThreadSanitizer tests
@@ -96,8 +96,8 @@ jobs:
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.12"
-      - name: Install pybind11
-        run: python -m pip install -c contrib/ci/requirements.txt pybind11
+      - name: Install CI tools
+        run: python -m pip install --require-hashes -r contrib/ci/requirements.txt
       - name: Build with Clang and run the C++ tests
         run: make -j4 gtest QUORIDOR_BUILD_PYTHON=ON
 
@@ -118,9 +118,18 @@ jobs:
         with:
           node-version: "24.19.0"
       - name: Install CI tools
-        run: python -m pip install -r contrib/ci/requirements.txt
+        run: python -m pip install --require-hashes -r contrib/ci/requirements.txt
       - name: Install JavaScript lint tools
         run: npm ci --prefix contrib/lint
+      - name: Install actionlint
+        run: |
+          archive="$RUNNER_TEMP/actionlint.tar.gz"
+          curl --fail --silent --show-error --location --output "$archive" \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $archive" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/actionlint"
+          tar -xf "$archive" -C "$RUNNER_TEMP/actionlint" actionlint
+          echo "$RUNNER_TEMP/actionlint" >> "$GITHUB_PATH"
       - name: Check source coverage, lint and formatting
         run: make lint
       - name: Check Python types

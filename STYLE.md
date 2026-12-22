@@ -72,7 +72,7 @@ These conventions follow [SOLVCON STYLE.md](https://github.com/solvcon/solvcon/b
   file, or generic utility module for every helper.
 - Prioritize type annotations on cross-module interfaces and important state.
 - Run `make typecheck` with the basedpyright version pinned in
-  `contrib/ci/requirements.txt`. Keep `quoridor/_core.pyi` in sync with
+  `contrib/ci/requirements.in`. Keep `quoridor/_core.pyi` in sync with
   the C++ binding.
 
 The Ruff settings in `pyproject.toml` enable `E4`, `E7`, `E9`, `F`, `E501`,
@@ -96,8 +96,9 @@ tracked source files. Fix the reported issue in the source.
 
 ## Lint limits
 
-- Actionlint and offline zizmor check workflows. Zizmor also checks
-  composite actions. Both must report zero findings.
+- Actionlint 1.7.12 and offline zizmor check workflows. Install actionlint
+  on PATH. Zizmor also checks composite actions. Both must report zero
+  findings.
 - Vulture rejects unused Python code at 80% confidence or higher.
   Complexipy limits Python cognitive complexity to 15.
 - JSCPD rejects clones of at least 8 lines and 50 tokens in production

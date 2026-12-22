@@ -74,7 +74,10 @@ def skip_fix(reason: str) -> str:
     if "make build" in reason:
         return "Run make build with the Python used by pytest."
     if any(name in reason for name in ("NumPy", "'numpy'", "'torch'")):
-        return "Run python -m pip install -r contrib/ci/requirements.txt."
+        return (
+            "Run python -m pip install --require-hashes "
+            "-r contrib/ci/requirements.txt."
+        )
     if reason == "g++ is unavailable":
         return "Install g++ and put it on PATH."
     return "Fix the skip condition so the test runs in CI."

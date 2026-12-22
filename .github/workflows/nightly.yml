@@ -32,9 +32,13 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install CI tools
-        run: python -m pip install -r contrib/ci/requirements.txt
+        id: install
+        run: python -m pip install --require-hashes -r contrib/ci/requirements.txt
+      - name: Audit Python dependencies
+        run: bash contrib/ci/audit.sh
       - name: Build Release
         id: build
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: make -j"$(nproc)" build PYTHON=python
       - name: Compare 9x9 depth-three perft
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}

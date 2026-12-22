@@ -14,6 +14,26 @@ flowchart LR
 Before `Ready`, identify the owner, scope, shared interfaces, dependencies and
 acceptance criteria. Check open Issues and PRs for overlap.
 
+## Python dependencies
+
+Edit the direct pins in `contrib/ci/requirements.in` and regenerate
+`contrib/ci/requirements.txt` with uv 0.11.7. Run this from the repository root.
+
+```sh
+uv pip compile --python-version 3.12 --python-platform x86_64-unknown-linux-gnu \
+  --index-strategy unsafe-best-match --only-binary :all: \
+  --generate-hashes --emit-index-url --emit-build-options \
+  --custom-compile-command 'the command in CONTRIBUTING.md' \
+  -o contrib/ci/requirements.txt contrib/ci/requirements.in
+```
+
+Install the lock with the command in [README.md](README.md) and run
+`bash contrib/ci/audit.sh`. If an advisory has no fix, add its
+`--ignore-vuln ID` to the audit command in the script after maintainer
+approval. Record the reason and a UTC expiry date beside it. Add a date
+check that fails the audit on or after expiry, and remove the exception
+when a fix is available.
+
 ## Issues and sub-issues
 
 Every Issue needs motivation, a concrete example or bug reproduction,

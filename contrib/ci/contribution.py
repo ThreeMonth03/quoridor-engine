@@ -270,7 +270,7 @@ def validate_issue(body: str) -> list[str]:
     return errors
 
 
-def _read_event(path: Path, kind: str | None) -> tuple[str, str]:
+def _read_event(path: Path, kind: str | None) -> tuple[str, str, bool]:
     event = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(event, dict):
         raise TypeError("event must be a JSON object")
@@ -287,7 +287,14 @@ def _read_event(path: Path, kind: str | None) -> tuple[str, str]:
         body = ""
     if not isinstance(body, str):
         raise TypeError("description body must be a string or null")
-    return kind, body
+    author = payload.get("user")
+    dependabot = (
+        kind == "pr"
+        and isinstance(author, dict)
+        and author.get("type") == "Bot"
+        and author.get("login") == "dependabot[bot]"
+    )
+    return kind, body, dependabot
 
 
 def main() -> int:
@@ -300,13 +307,16 @@ def main() -> int:
     if not path:
         parser.error("provide --input or set GITHUB_EVENT_PATH")
     try:
-        kind, body = _read_event(Path(path), args.kind)
+        kind, body, dependabot = _read_event(Path(path), args.kind)
     except (OSError, UnicodeError, json.JSONDecodeError, RecursionError):
         print("error: could not read a valid JSON event", file=sys.stderr)
         return 2
     except (TypeError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
+
+    if dependabot:
+        return 0
 
     errors = validate_pr(body) if kind == "pr" else validate_issue(body)
     for error in errors:
