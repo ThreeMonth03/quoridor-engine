@@ -1,0 +1,83 @@
+name: Nightly
+
+on:
+  schedule:
+    - cron: "37 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CUDA_VISIBLE_DEVICES: ""
+  OMP_NUM_THREADS: "2"
+  QUORIDOR_STRICT_SKIPS: all
+
+jobs:
+  checks:
+    name: Nightly checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: source
+    steps:
+      - name: Check out source
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          path: source
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - name: Install CI tools
+        run: python -m pip install -r contrib/ci/requirements.txt
+      - name: Build Release
+        id: build
+        run: make -j"$(nproc)" build PYTHON=python
+      - name: Compare 9x9 depth-three perft
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          QUORIDOR_SLOW_TESTS: "1"
+        run: >-
+          python -m pytest -q
+          tests/differential/test_bindings.py::test_standard_start_perft_depth_three
+      - name: Check out gorisanson/quoridor-ai
+        id: external
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: gorisanson/quoridor-ai
+          ref: e15d6e7825e6f7c2f3a41de0ecef1af7aa290f1e
+          path: quoridor-ai
+          persist-credentials: false
+      - name: Test the external engine
+        if: ${{ !cancelled() && steps.external.outcome == 'success' }}
+        env:
+          QUORIDOR_GORISANSON_DIR: ${{ github.workspace }}/quoridor-ai
+        run: python -m pytest -q tests/external/test_gorisanson.py
+      - name: Run the one-second strength test
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          build/release/bin/quoridor_gtests \
+            --gtest_also_run_disabled_tests \
+            --gtest_filter=SearchStrength.DISABLED_OneSecondAgainstGreedy \
+            --gtest_output=xml:"$RUNNER_TEMP/strength.xml"
+          python - "$RUNNER_TEMP/strength.xml" <<'PY'
+          import sys
+          from xml.etree import ElementTree
+
+          cases = ElementTree.parse(sys.argv[1]).findall(".//testcase")
+          if len(cases) != 1 or cases[0].get("result") != "completed":
+              sys.exit("The strength test did not run to completion.")
+          PY
+      - name: Compare 4032 random games
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          QUORIDOR_RANDOM_GAMES: "4032"
+          QUORIDOR_RANDOM_SEED: ${{ github.run_id }}
+        run: |
+          printf 'Random differential test seed `%s` (%s games)\n' \
+            "$QUORIDOR_RANDOM_SEED" "$QUORIDOR_RANDOM_GAMES" >> "$GITHUB_STEP_SUMMARY"
+          python -m pytest -q tests/differential/test_random_games.py::test_random_games

@@ -4,6 +4,7 @@ import os
 import sys
 from collections.abc import Generator
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -60,9 +61,10 @@ ALLOWED_SKIPS = {
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    if os.environ.get("QUORIDOR_STRICT_SKIPS") == "1":
+    mode = os.environ.get("QUORIDOR_STRICT_SKIPS")
+    if mode in ("1", "all"):
         _ = config.pluginmanager.register(
-            StrictSkips(), "quoridor-strict-skips"
+            StrictSkips(allow_reviewed=mode == "1"), "quoridor-strict-skips"
         )
 
 
@@ -78,16 +80,26 @@ def skip_fix(reason: str) -> str:
     return "Fix the skip condition so the test runs in CI."
 
 
-def check_skip(report: pytest.CollectReport | pytest.TestReport) -> None:
-    if not report.skipped or hasattr(report, "wasxfail"):
+def check_skip(
+    report: pytest.CollectReport | pytest.TestReport, *, allow_reviewed: bool
+) -> None:
+    if not report.skipped:
         return
-    reason = (
+    xfail = cast(str | None, getattr(report, "wasxfail", None))
+    if xfail is not None:
+        if allow_reviewed:
+            return
+        # Pytest excludes reports with this marker from its failure count.
+        delattr(report, "wasxfail")
+    reason = xfail or (
         report.longrepr[2]
         if isinstance(report.longrepr, tuple)
         else report.longreprtext
-    ).removeprefix("Skipped: ")
+    )
+    reason = reason.removeprefix("Skipped: ")
     if (
-        isinstance(report, pytest.TestReport)
+        allow_reviewed
+        and isinstance(report, pytest.TestReport)
         and ALLOWED_SKIPS.get(report.nodeid) == reason
     ):
         return
@@ -101,7 +113,8 @@ def check_skip(report: pytest.CollectReport | pytest.TestReport) -> None:
 class StrictSkips:
     """Turn unexpected skips into normal pytest failures."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, allow_reviewed: bool) -> None:
+        self.allow_reviewed: bool = allow_reviewed
         self.deselected: bool = False
 
     @pytest.hookimpl(wrapper=True, tryfirst=True)
@@ -109,7 +122,7 @@ class StrictSkips:
         self,
     ) -> Generator[None, pytest.CollectReport, pytest.CollectReport]:
         report = yield
-        check_skip(report)
+        check_skip(report, allow_reviewed=self.allow_reviewed)
         return report
 
     @pytest.hookimpl(wrapper=True, tryfirst=True)
@@ -117,7 +130,7 @@ class StrictSkips:
         self,
     ) -> Generator[None, pytest.TestReport, pytest.TestReport]:
         report = yield
-        check_skip(report)
+        check_skip(report, allow_reviewed=self.allow_reviewed)
         return report
 
     def pytest_deselected(self, items: list[pytest.Item]) -> None:
@@ -126,7 +139,11 @@ class StrictSkips:
     def pytest_sessionfinish(
         self, session: pytest.Session, exitstatus: pytest.ExitCode
     ) -> None:
-        if exitstatus != pytest.ExitCode.OK or self.deselected:
+        if (
+            not self.allow_reviewed
+            or exitstatus != pytest.ExitCode.OK
+            or self.deselected
+        ):
             return
         config = session.config
         if any(

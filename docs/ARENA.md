@@ -84,7 +84,8 @@ and 37-3 at 20,000 (40 games each; see
 
 Reproduce the current build's results from the repository root after
 `make build`. The gorisanson match also needs Node and
-`QUORIDOR_GORISANSON_DIR`.
+`QUORIDOR_GORISANSON_DIR` pointing to a checkout of gorisanson/quoridor-ai.
+Nightly tests use commit `e15d6e7825e6f7c2f3a41de0ecef1af7aa290f1e`.
 
 ```sh
 python -m quoridor.arena --config strength --jobs 8 --out runs/strength --json
