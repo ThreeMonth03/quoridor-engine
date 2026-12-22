@@ -240,3 +240,5 @@ def fit_elo(
             status = "unbounded" if name in unbounded else "unrated"
             ratings[name] = Rating(name, None, None, status)
     return [ratings[name] for name in names]
+
+import json
