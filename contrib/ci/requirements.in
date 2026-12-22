@@ -1,0 +1,16 @@
+--extra-index-url https://download.pytorch.org/whl/cpu
+pybind11==3.0.1
+pytest==9.0.3
+ruff==0.14.0
+basedpyright==1.40.2
+clang-format==21.1.2
+clang-tidy==21.1.1
+zizmor==1.33.1
+vulture==2.16
+complexipy==9.0.0
+numpy==2.5.5
+torch==2.15.0+cpu
+coverage==7.18.0
+gcovr==8.9
+diff-cover==12.0.0
+pip-audit==2.10.1

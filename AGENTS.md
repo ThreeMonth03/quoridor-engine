@@ -14,6 +14,7 @@ to this file, so Claude Code and Codex read the same instructions.
   reviewed result.
 - The maintainer handles third-party PRs. Agents do not review, label,
   comment on, run or merge them, even when they claim an existing Issue.
+  The maintainer also handles Dependabot PRs, including any lock refresh.
 
 Owners and status labels coordinate agents sharing one account; they are not
 access controls. Do not claim identity or permission isolation that is absent.

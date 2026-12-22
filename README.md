@@ -24,9 +24,7 @@ make build PYTHON=.venv/bin/python
 
 Open [http://127.0.0.1:8000](http://127.0.0.1:8000) and select
 **New game**. The default engine thinks for one second per move with up to
-eight threads. See [docs/UI.md](docs/UI.md) for the controls. To run the
-tests and train networks, install `contrib/ci/requirements.txt` instead
-(it includes PyTorch for the CPU; install a CUDA build to train on a GPU).
+eight threads. See [docs/UI.md](docs/UI.md) for the controls.
 
 ## Repository layout
 
@@ -64,6 +62,16 @@ tests and train networks, install `contrib/ci/requirements.txt` instead
 | `docs/` | Rules, protocol, UI, arena, and training guides |
 
 ## Build and test
+
+Install the locked Python tools for tests and CPU training on Linux x86_64
+with Python 3.12.
+
+```sh
+.venv/bin/python -m pip install --require-hashes -r contrib/ci/requirements.txt
+```
+
+For GPU training, use a separate environment with your CUDA build of
+PyTorch, NumPy, and pybind11. Build with that environment's Python.
 
 Run `make build` to build, `make test` to run the tests, and `make asan` to
 test with sanitizers. See [STYLE.md](STYLE.md) for `make lint` and `make tidy`.
