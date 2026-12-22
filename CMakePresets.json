@@ -28,7 +28,8 @@
       "name": "asan",
       "inherits": "debug",
       "cacheVariables": {
-        "QUORIDOR_SANITIZERS": true
+        "QUORIDOR_SANITIZERS": true,
+        "QUORIDOR_BUILD_PYTHON": true
       }
     },
     {
