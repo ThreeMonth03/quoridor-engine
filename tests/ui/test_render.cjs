@@ -4,13 +4,17 @@ const assert = require("node:assert/strict");
 const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { test } = require("node:test");
-const { createContext, runInContext } = require("node:vm");
 
 const staticDir = join(__dirname, "../../quoridor/ui/static");
-const script = readFileSync(join(staticDir, "app.js"), "utf8");
 const page = readFileSync(join(staticDir, "index.html"), "utf8");
 
 class Element {
+    constructor(document) {
+        this.document = document;
+    }
+
+    style = {};
+    scrollTop = 0;
     attributes = {};
     children = [];
     dataset = {};
@@ -18,6 +22,7 @@ class Element {
     textContent = "";
     classes = new Set();
     classList = {
+        contains: (name) => this.attributes.class?.split(" ").includes(name),
         toggle: (name, enabled) => {
             if (enabled) this.classes.add(name);
             else this.classes.delete(name);
@@ -30,13 +35,26 @@ class Element {
     }
 
     append(...children) {
+        for (const child of children) {
+            if (child instanceof Element) child.parent = this;
+        }
         this.children.push(...children);
     }
+    remove() {
+        this.parent.children.splice(this.parent.children.indexOf(this), 1);
+    }
+    focus() {
+        this.document.activeElement = this;
+        this.events.focus?.();
+    }
+    setPointerCapture() {}
+
     add(child) {
         this.append(child);
     }
     replaceChildren(...children) {
-        this.children = children;
+        this.children = [];
+        this.append(...children);
     }
     addEventListener(name, listener) {
         this.events[name] = listener;
@@ -52,7 +70,9 @@ class Element {
     }
 
     getScreenCTM() {
-        const [x, y] = this.attributes.transform.match(/\d+/g).map(Number);
+        const [x, y] = (this.attributes.transform || "0 0")
+            .match(/\d+/g)
+            .map(Number);
         // Simulate a board scaled to half size and offset in the viewport.
         return { inverse: () => ({ x, y }) };
     }
@@ -97,6 +117,8 @@ function snapshot({ record = [], state = {}, ...overrides } = {}) {
         state: {
             size: 5,
             players: 2,
+            walls: 3,
+            max_plies: 0,
             pawns: ["c1", "c5"],
             walls_left: [3, 3],
             placed: [],
@@ -115,10 +137,20 @@ async function ui(
     const svgIds = new Set(
         Array.from(page.matchAll(/<svg\b[^>]*\bid="([^"]+)"/g), ([, id]) => id),
     );
+    const document = {
+        activeElement: null,
+        events: {},
+        getElementById: (id) => elements[id],
+        createElement: () => new Element(document),
+        createElementNS: () => new SvgElement(document),
+        addEventListener(name, listener) {
+            this.events[name] = listener;
+        },
+    };
     const elements = Object.fromEntries(
         Array.from(page.matchAll(/\bid="([^"]+)"/g), ([, id]) => [
             id,
-            svgIds.has(id) ? new SvgElement() : new Element(),
+            svgIds.has(id) ? new SvgElement(document) : new Element(document),
         ]),
     );
     elements["setup-form"].elements = {
@@ -132,13 +164,8 @@ async function ui(
     const requests = [];
     let nextPoll;
     let response = initial;
-    const context = createContext({
-        document: {
-            getElementById: (id) => elements[id],
-            createElement: () => new Element(),
-            createElementNS: () => new Element(),
-            addEventListener() {},
-        },
+    const window = {
+        document,
         DOMPoint,
         Option: class {
             constructor(text, value) {
@@ -174,8 +201,9 @@ async function ui(
                 return createGame(requests.at(-1)[1]);
             return { ok: true, json: async () => response };
         },
-    });
-    runInContext(script, context);
+    };
+    const { start } = await import("../../quoridor/ui/static/game.mjs");
+    const render = start(window);
     await new Promise(setImmediate);
     const board = elements.board;
     return {
@@ -183,14 +211,26 @@ async function ui(
         requests,
         board,
         fields,
-        render(next) {
-            context.next = next;
-            runInContext("game = next; render();", context);
+        render,
+        key(key, target = board, overrides) {
+            let prevented = false;
+            document.events.keydown({
+                key,
+                target,
+                preventDefault() {
+                    prevented = true;
+                },
+                ...overrides,
+            });
+            return prevented;
         },
         async poll(next) {
             response = next;
             assert.ok(nextPoll);
             await nextPoll();
+        },
+        respond(next) {
+            response = next;
         },
         drawn: (className) =>
             board.children.filter(({ attributes }) =>
@@ -522,20 +562,19 @@ test("probability chart polls on human turns and truncates after undo or a new g
         Number(points[0].attributes.cy) > Number(points[1].attributes.cy),
     );
 
-    const target = withClass(chart, "probability-target").at(-1);
-    target.events.pointerenter();
+    const target = withClass(chart, "probability-target")[0];
+    chart.events.pointermove({ target, pointerId: 1, clientX: 295 / 2 + 10 });
     assert.equal(
         elements["probability-detail"].textContent,
-        "Ply 1 / c2 / South 84.0%",
+        "Ply 1 / c2 / South 84.0% / North 16.0%",
     );
-    target.events.pointerleave();
+    chart.events.pointerleave();
     assert.equal(elements["probability-detail"].textContent, "");
-    target.events.focus();
+    chart.focus();
     assert.equal(
-        target.attributes["aria-label"],
+        chart.attributes["aria-valuetext"],
         elements["probability-detail"].textContent,
     );
-    target.events.blur();
 
     render(snapshot({ analysis: [first] }));
     assert.equal(withClass(chart, "probability-point").length, 1);
@@ -575,7 +614,16 @@ test("four-player chart shows each seat and leaves gaps for unscored positions",
     );
     assert.ok(lines.every(({ attributes }) => /^M .* M /.test(attributes.d)));
     assert.equal(withClass(chart, "probability-point").length, 8);
-    withClass(chart, "probability-target").at(-1).events.focus();
+    const bar = elements["probability-bar"];
+    assert.equal(
+        bar.attributes["aria-label"],
+        "Win probability: South 20%, West 20%, North 40%, East 20%",
+    );
+    assert.deepEqual(
+        bar.children.map(({ style }) => style.flexBasis),
+        ["20%", "20%", "40%", "20%"],
+    );
+    chart.focus();
     assert.equal(
         elements["probability-detail"].textContent,
         "Ply 2 / b3 / South 20.0% / West 20.0% / North 40.0% / East 20.0%",
@@ -690,4 +738,141 @@ test("a forced pass uses the turn control or text for a reply", async () => {
         withClass(drawn("move-hints")[0], "pass-reply")[0].textContent,
         "North would pass",
     );
+});
+
+test("chart, list and keyboard review the same position and block moves", async () => {
+    const next = snapshot({
+        record: ["c2", "c4", "b2"],
+        state: { pawns: ["b2", "c4"], to_move: 1 },
+        legal: ["c3", "b2h", "pass"],
+    });
+    const { elements, board, drawn, key, requests } = await ui(next);
+    const chart = elements["probability-chart"];
+    const [hit] = withClass(chart, "probability-target");
+    const [dest] = drawn("destination");
+    const event = { target: hit, button: 0, pointerId: 1, clientX: 72 };
+    chart.events.pointerdown(event);
+    assert.equal(chart.attributes["aria-valuenow"], "1");
+    assert.equal(elements.turn.textContent, "Viewing move 1 of 3");
+    assert.equal(elements["back-to-live"].hidden, false);
+    assert.equal(drawn("destination").length, 0);
+    assert.equal(drawn("wall-target").length, 0);
+    assert.equal(elements.pass.hidden, true);
+    board.events.click({ target: dest });
+    board.events.keydown({ target: dest, key: "Enter", preventDefault() {} });
+    elements.pass.events.click();
+    assert.equal(
+        requests.filter(([url]) => url.endsWith("/actions")).length,
+        0,
+    );
+    const [played] = withClass(drawn("move-hints")[0], "played");
+    assert.equal(played.attributes["aria-label"], "Played next c4");
+    chart.events.pointermove({ ...event, target: chart, clientX: 118 });
+    assert.equal(chart.attributes["aria-valuenow"], "2");
+    chart.events.lostpointercapture();
+    elements.record.children[0].children[0].events.click();
+    assert.equal(chart.attributes["aria-valuenow"], "1");
+    assert.equal(
+        elements.record.children[0].children[0].attributes["aria-current"],
+        "true",
+    );
+    assert.equal(key("ArrowRight"), true);
+    assert.equal(chart.attributes["aria-valuenow"], "2");
+    assert.equal(key("ArrowLeft", { closest: () => elements.setup }), false);
+    assert.equal(chart.attributes["aria-valuenow"], "2");
+    assert.equal(key("ArrowLeft", board, { repeat: true }), true);
+    assert.equal(chart.attributes["aria-valuenow"], "1");
+    assert.equal(key("Home"), true);
+    assert.equal(chart.attributes["aria-valuenow"], "0");
+    assert.equal(key("End"), true);
+    assert.equal(chart.attributes["aria-valuenow"], "3");
+    assert.equal(elements["back-to-live"].hidden, true);
+    key("ArrowLeft");
+    key("Escape");
+    assert.equal(elements["back-to-live"].hidden, true);
+    key("ArrowLeft");
+    elements["back-to-live"].events.click();
+    assert.equal(elements["back-to-live"].hidden, true);
+});
+
+test("analysis and engine turns preserve the review and update the chart and marks", async () => {
+    const first = analysis(0, 0, [0.55, 0.45], "c2");
+    const second = analysis(1, 1, [0.32, 0.68], "c4", "b2h");
+    const twoMoves = ["d1", "b5"];
+    const initial = snapshot({
+        record: twoMoves,
+        analysis: [first],
+        thinking: true,
+    });
+    const { board, drawn, elements, key, poll } = await ui(initial);
+    elements["show-best-move"].checked = true;
+    key("ArrowLeft");
+    const pawns = drawn("pawn");
+    const grid = board.children[0];
+    const next = snapshot({
+        record: [...twoMoves, "d2"],
+        state: { pawns: ["d2", "b5"], to_move: 1 },
+        analysis: [first, second],
+    });
+    await poll(next);
+    assert.equal(elements.turn.textContent, "Viewing move 1 of 3");
+    assert.equal(board.children[0], grid);
+    assert.deepEqual(drawn("pawn"), pawns);
+    assert.equal(
+        elements["probability-headline"].textContent,
+        "South 32% (-23 on the last move)",
+    );
+    const bar = elements["probability-bar"];
+    assert.equal(
+        bar.attributes["aria-label"],
+        "Win probability: South 32%, North 68%",
+    );
+    assert.deepEqual(
+        bar.children.map(({ style }) => style.flexBasis),
+        ["32%", "68%"],
+    );
+    const mark = "? Best was c2 (55%)";
+    assert.equal(
+        elements.record.children[0].children[0].children[3].textContent,
+        mark,
+    );
+    const chart = elements["probability-chart"];
+    assert.equal(
+        withClass(chart, "probability-mark")[0].children[0].textContent,
+        mark,
+    );
+    assert.deepEqual(
+        drawn("move-hints")[0].children.map(
+            ({ attributes }) => attributes["aria-label"],
+        ),
+        ["Best move c4", "Expected reply b2h", "Played next b5"],
+    );
+});
+
+test("undo and a new game return to live even when the selected ply still exists", async () => {
+    const initial = snapshot({ record: ["c2", "c4", "b2"] });
+    const { elements, key, render, respond } = await ui(initial);
+    const chart = elements["probability-chart"];
+    key("Home");
+    const undone = snapshot({ record: ["c2", "c4"] });
+    respond(undone);
+    assert.equal(key("u"), false);
+    await new Promise(setImmediate);
+    assert.equal(chart.attributes["aria-valuenow"], "2");
+    assert.equal(elements["back-to-live"].hidden, true);
+    key("Home");
+    key("n");
+    assert.equal(elements.setup.open, true);
+    respond(snapshot({ id: "new-game" }));
+    await elements["setup-form"].events.submit({ preventDefault() {} });
+    assert.equal(elements.setup.open, false);
+    assert.equal(chart.attributes["aria-valuemax"], "0");
+    assert.equal(elements["back-to-live"].hidden, true);
+    assert.equal(elements.turn.textContent, "South to move");
+
+    render(undone);
+    key("Home");
+    render(snapshot({ id: "replacement-with-moves", record: ["c2", "c4"] }));
+    assert.equal(chart.attributes["aria-valuenow"], "2");
+    assert.equal(elements["back-to-live"].hidden, true);
 });

@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Quoridor</title>
     <link rel="stylesheet" href="/style.css">
-    <script src="/app.js" defer></script>
+    <script src="/app.js" type="module"></script>
 </head>
 <body>
     <header class="topbar">
@@ -34,6 +34,7 @@
             <div class="board-stage">
                 <svg id="board" role="group" aria-label="Quoridor board"
                     viewBox="0 0 636 636"></svg>
+                <div id="probability-bar" role="img" aria-label="Win probability: Unavailable"></div>
                 <section class="game-over" id="game-over" aria-labelledby="board-result" hidden>
                     <div class="game-over-card">
                         <h3 id="board-result"></h3>
@@ -56,7 +57,10 @@
                         <p id="turn-detail"></p>
                     </div>
                 </div>
-                <button id="undo" type="button" disabled>Undo <kbd>U</kbd></button>
+                <div class="turn-controls">
+                    <button id="back-to-live" type="button" hidden>Back to live</button>
+                    <button id="undo" type="button" disabled>Undo <kbd>U</kbd></button>
+                </div>
             </section>
             <p class="callout" id="error" role="alert" hidden></p>
             <section class="panel players-panel" aria-labelledby="players-title">
@@ -68,9 +72,11 @@
             <section class="panel probability-panel" aria-labelledby="probability-title">
                 <header class="panel-heading">
                     <h2 id="probability-title">Win probability</h2>
+                    <span id="probability-headline"></span>
                 </header>
-                <svg id="probability-chart" role="group" aria-label="Win probability by ply"
-                    viewBox="0 0 308 130" hidden></svg>
+                <svg id="probability-chart" role="slider" tabindex="0" aria-label="Game position by ply"
+                    aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"
+                    viewBox="0 0 308 134" hidden></svg>
                 <ul id="probability-legend" aria-label="Chart legend" hidden></ul>
                 <p id="probability-detail"></p>
             </section>
@@ -92,7 +98,7 @@
                     <span id="move-count"></span>
                 </header>
                 <p id="empty-record">Moves appear here as you play.</p>
-                <ol id="record" aria-label="Game record" tabindex="0" hidden></ol>
+                <ol id="record" aria-label="Game record" hidden></ol>
             </section>
         </aside>
     </main>
