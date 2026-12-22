@@ -3,12 +3,6 @@ import { coordinate, squareName, startSquares } from "./replay.mjs";
 const tile = 64;
 const inset = 6;
 const margin = 30;
-const goalEdges = {
-    South: "top",
-    West: "right",
-    North: "bottom",
-    East: "left",
-};
 
 export function createBoard(view, window, move) {
     const { $, html, svg, showText } = view;
@@ -21,6 +15,21 @@ export function createBoard(view, window, move) {
     let interactive;
     let hint;
     let busy;
+    let tap;
+    let tappedWall;
+
+    function sizeLabels(width) {
+        if (!position || !width) return;
+        const units = position.size * tile + 2 * margin;
+        board.style.setProperty(
+            "--board-label-size",
+            `${Math.max(13, (12 * units) / width)}px`,
+        );
+    }
+
+    new window.ResizeObserver(([entry]) =>
+        sizeLabels(entry.contentRect.width),
+    ).observe(board);
 
     function center(x, y, size) {
         return [(x + 0.5) * tile, (size - y - 0.5) * tile];
@@ -64,17 +73,19 @@ export function createBoard(view, window, move) {
             rx: 12,
             class: "board-back",
         });
+        const goalEdges = {
+            South: [4, -3, edge - 4, -3],
+            West: [edge + 3, 4, edge + 3, edge - 4],
+            North: [4, edge + 3, edge - 4, edge + 3],
+            East: [-3, 4, -3, edge - 4],
+        };
         for (const name of names) {
-            const horizontal = ["top", "bottom"].includes(goalEdges[name]);
-            const offset = ["top", "left"].includes(goalEdges[name])
-                ? -5
-                : edge + 1;
-            svg(board, "rect", {
-                x: horizontal ? 4 : offset,
-                y: horizontal ? offset : 4,
-                width: horizontal ? edge - 8 : 4,
-                height: horizontal ? 4 : edge - 8,
-                rx: 2,
+            const [x1, y1, x2, y2] = goalEdges[name];
+            svg(board, "line", {
+                x1,
+                y1,
+                x2,
+                y2,
                 class: `goal ${name.toLowerCase()}`,
             });
         }
@@ -102,7 +113,7 @@ export function createBoard(view, window, move) {
                     width: tile - 2 * inset,
                     height: tile - 2 * inset,
                     rx: 7,
-                    class: "square",
+                    class: (x + y) % 2 ? "square alt" : "square",
                 });
             }
         }
@@ -116,9 +127,13 @@ export function createBoard(view, window, move) {
                 transform: `translate(${x} ${y})`,
             });
             svg(marker, "title", {}, `${names[seat]} on ${pawn}`);
-            svg(marker, "circle", { cy: 3, r: 18, class: "pawn-shadow" });
             svg(marker, "circle", { r: 16, class: "pawn" });
-            svg(marker, "circle", { cy: -1, r: 8, class: "pawn-center" });
+            svg(
+                marker,
+                "text",
+                { class: "pawn-initial", "aria-hidden": true },
+                names[seat][0],
+            );
             if (seat === state.to_move)
                 svg(marker, "circle", { r: 21, class: "pawn-ring" });
         });
@@ -229,9 +244,12 @@ export function createBoard(view, window, move) {
         position = state;
         interactive = actions !== null;
         legal = new Set(actions);
+        tappedWall = undefined;
         const lastAction = record.at(-1);
+        const focusedAction = window.document.activeElement?.dataset.action;
         board.replaceChildren();
         drawGrid(state.size, names);
+        sizeLabels(board.clientWidth);
         drawLastPawnMove(state, names, record);
         for (const wall of state.placed || []) {
             svg(board, "rect", {
@@ -255,6 +273,8 @@ export function createBoard(view, window, move) {
             class: "preview",
             visibility: "hidden",
         });
+        showText("board-hint", hint ?? "");
+        if (focusedAction) board.focus({ preventScroll: true });
     }
 
     function drawBestMove(entry, next, names) {
@@ -287,25 +307,20 @@ export function createBoard(view, window, move) {
             ([hintAction, , , kind]) =>
                 hintAction === "pass" && !(interactive && kind === "best"),
         );
-        if (passes.length) drawPasses(passes);
+        showPasses(passes);
     }
 
-    function drawPasses(passes) {
+    function showPasses(passes) {
         const labels = {
             best: (name) => `${name} should pass`,
             reply: (name) => `${name} would pass`,
             played: (name) => `${name} passed`,
         };
-        svg(
-            hintLayer,
-            "text",
-            {
-                x: (position.size * tile) / 2,
-                y: -15,
-                class: "pass-reply",
-            },
+        showText(
+            "pass-hints",
             passes.map(([, name, , kind]) => labels[kind](name)).join(" / "),
         );
+        $("pass-hints").hidden = !passes.length;
     }
 
     function drawHint(action, name, label, kind) {
@@ -345,7 +360,7 @@ export function createBoard(view, window, move) {
         showText(
             "board-hint",
             allowed
-                ? `Place wall ${action}.`
+                ? `${tap ? "Tap again to place" : "Place wall"} ${action}.`
                 : `Wall ${action} is unavailable.`,
         );
     }
@@ -354,6 +369,7 @@ export function createBoard(view, window, move) {
         if (hint !== message || busy !== locked) {
             hint = message;
             busy = locked;
+            tappedWall = undefined;
             previewWall();
         }
     }
@@ -383,30 +399,64 @@ export function createBoard(view, window, move) {
                 html("strong", count),
                 count === 1 ? " wall" : " walls",
             );
-            row.append(html("span", undefined, "seat-color"), details, walls);
+            const badge = html("span", name[0], "seat-color");
+            badge.setAttribute("aria-hidden", "true");
+            row.append(badge, details, walls);
             seats.append(row);
         });
     }
 
+    board.addEventListener("pointerdown", (event) => {
+        tap = ["touch", "pen"].includes(event.pointerType);
+    });
+    board.addEventListener("pointercancel", () => {
+        tap = false;
+        tappedWall = undefined;
+        previewWall();
+    });
     board.addEventListener("click", (event) => {
+        const wall = pointerWall(event);
+        if (tap && wall && wall !== tappedWall) {
+            tappedWall = wall;
+            previewWall(wall);
+            return;
+        }
+        if (tap) {
+            tappedWall = undefined;
+            previewWall();
+        }
         const action =
-            pointerWall(event) ||
-            event.target.closest("[data-action]")?.dataset.action;
+            wall || event.target.closest("[data-action]")?.dataset.action;
         if (action) move(action);
     });
     board.addEventListener("pointermove", (event) => {
+        if (["touch", "pen"].includes(event.pointerType)) return;
+        tap = false;
+        tappedWall = undefined;
         const action = pointerWall(event);
         if (action) {
             event.target.classList.toggle("legal", !busy && legal.has(action));
         }
         previewWall(action);
     });
-    board.addEventListener("pointerleave", () => previewWall());
-    board.addEventListener("focusin", (event) =>
-        previewWall(event.target.dataset.wall),
-    );
-    board.addEventListener("focusout", () => previewWall());
+    board.addEventListener("pointerleave", () => {
+        if (!tap) previewWall();
+    });
+    board.addEventListener("focusin", (event) => {
+        const { wall } = event.target.dataset;
+        if (wall) {
+            tap = false;
+            tappedWall = undefined;
+            previewWall(wall);
+        }
+    });
+    board.addEventListener("focusout", (event) => {
+        if (event.target.dataset.wall) previewWall();
+    });
     board.addEventListener("keydown", (event) => {
+        tap = false;
+        tappedWall = undefined;
+        previewWall(event.target.dataset.wall);
         if (["Enter", " "].includes(event.key) && event.target.dataset.action) {
             event.preventDefault();
             move(event.target.dataset.action);

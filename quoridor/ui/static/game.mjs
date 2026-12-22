@@ -38,7 +38,6 @@ function turnStatus(game, state, names, past) {
             detail: "Engine turn",
             hint: "Waiting for the engine to move.",
             color,
-            thinking: true,
         };
     }
     return {
@@ -46,7 +45,7 @@ function turnStatus(game, state, names, past) {
         detail: "Human turn",
         hint: game.legal.includes("pass")
             ? "Pass to end your turn."
-            : "Choose a highlighted square or hover over a groove to place a wall.",
+            : "Choose a square or preview a wall in a groove.",
         color,
     };
 }
@@ -94,19 +93,22 @@ export function start(window) {
 
     function updateTurn(state, names) {
         const status = turnStatus(game, state, names, selectedPly !== null);
-        const { title, detail, hint, color, finished, thinking } = status;
+        const { title, detail, hint, color, finished } = status;
         const back = $("back-to-live");
         showText("turn", title);
         showText("turn-detail", detail);
-        if (selectedPly === null && document.activeElement === back)
-            $("probability-chart").focus({ preventScroll: true });
+        if (selectedPly === null && document.activeElement === back) {
+            const chart = $("probability-chart");
+            (chart.hasAttribute("hidden") ? $("board") : chart).focus({
+                preventScroll: true,
+            });
+        }
         back.hidden = selectedPly === null;
         $("game-over").hidden = !finished;
         $("turn-panel").className = [
             "panel",
             "turn-panel",
             color,
-            thinking && "thinking",
             finished && "finished",
         ]
             .filter(Boolean)

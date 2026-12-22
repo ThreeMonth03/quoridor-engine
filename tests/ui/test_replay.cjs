@@ -59,48 +59,43 @@ test("terminal probabilities can mark a mistake, including a draw", async () => 
     assert.equal(mistake("b2", 1, before, entry(null, [0, 0])).symbol, "??");
 });
 
-test("the headline shows the selected ply and reports missing scores", async () => {
-    const { probabilityHeadline, seatOrders } = await replay;
+test("probability change uses South in two-player games and the mover in four-player games", async () => {
+    const { probabilityChange, seatOrders } = await replay;
     const analysis = [entry("e5", [0.55, 0.45]), entry("e6", [0.32, 0.68])];
-    assert.equal(probabilityHeadline(analysis, 0, seatOrders[2]), "South 55%");
+    assert.equal(probabilityChange(analysis, 0, seatOrders[2], false), "");
     assert.equal(
-        probabilityHeadline(analysis, 1, seatOrders[2]),
-        "South 32% (-23 on the last move)",
+        probabilityChange(analysis, 1, seatOrders[2], false),
+        "-23 pp on the last move",
     );
+    assert.equal(probabilityChange(analysis, 2, seatOrders[2], false), "");
     assert.equal(
-        probabilityHeadline(analysis, 2, seatOrders[2]),
-        "Unavailable",
-    );
-    assert.equal(
-        probabilityHeadline([analysis[0], null, analysis[1]], 2, seatOrders[2]),
-        "South 32%",
+        probabilityChange(
+            [analysis[0], null, analysis[1]],
+            2,
+            seatOrders[2],
+            false,
+        ),
+        "",
     );
     const four = [
         entry("c2", [0.38, 0.22, 0.2, 0.2]),
         entry("b3", [0.25, 0.25, 0.25, 0.25]),
     ];
     assert.equal(
-        probabilityHeadline(four, 1, seatOrders[4]),
-        "South 25% / West 25% / North 25% / East 25% (South -13 on the last move)",
+        probabilityChange(four, 1, seatOrders[4], false),
+        "South -13 pp on the last move",
     );
 });
 
-test("the headline keeps the last known value while analysis is pending", async () => {
-    const { probabilityHeadline, seatOrders, shownProbabilities } =
-        await replay;
+test("the headline can keep the last known value while analysis is pending", async () => {
+    const { probabilityChange, seatOrders, shownProbabilities } = await replay;
     const analysis = [entry("e5", [0.55, 0.45]), entry("e6", [0.32, 0.68])];
     assert.equal(
-        probabilityHeadline(analysis, 3, seatOrders[2], true),
-        "South 32% (analysing)",
+        probabilityChange(analysis, 3, seatOrders[2], true),
+        "Analysing",
     );
-    assert.equal(
-        probabilityHeadline(analysis, 0, seatOrders[2], true),
-        "South 55%",
-    );
-    assert.equal(
-        probabilityHeadline([], 0, seatOrders[2], true),
-        "Unavailable",
-    );
+    assert.equal(probabilityChange(analysis, 0, seatOrders[2], true), "");
+    assert.equal(shownProbabilities([], 0, true), undefined);
     assert.deepEqual(
         shownProbabilities([analysis[0], null], 1, true),
         [0.55, 0.45],

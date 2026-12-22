@@ -13,7 +13,12 @@ class Element {
         this.document = document;
     }
 
-    style = {};
+    style = {
+        setProperty: (name, value) => {
+            this.style[name] = value;
+        },
+    };
+    clientWidth = 340;
     scrollTop = 0;
     attributes = {};
     children = [];
@@ -32,6 +37,9 @@ class Element {
     setAttribute(name, value) {
         this.attributes[name] = String(value);
         if (name.startsWith("data-")) this.dataset[name.slice(5)] = value;
+    }
+    hasAttribute(name) {
+        return name in this.attributes;
     }
 
     append(...children) {
@@ -167,6 +175,17 @@ async function ui(
     const window = {
         document,
         DOMPoint,
+        ResizeObserver: class {
+            constructor(callback) {
+                this.callback = callback;
+            }
+            observe(element) {
+                element.resize = (width) => {
+                    element.clientWidth = width;
+                    this.callback([{ contentRect: { width } }]);
+                };
+            }
+        },
         Option: class {
             constructor(text, value) {
                 Object.assign(this, { text, value });
@@ -268,6 +287,24 @@ function pointer(target, dx, dy) {
     return { target, clientX: (x + dx) / 2 + 10, clientY: (y + dy) / 2 + 20 };
 }
 
+test("game panels follow reading order and the icon is inline", () => {
+    const ids = [
+        "board-title",
+        "turn",
+        "probability-title",
+        "moves-title",
+        "players-title",
+        "analysis-title",
+    ];
+    const positions = ids.map((id) => page.indexOf(`id="${id}"`));
+    assert.ok(
+        positions.every(
+            (position, index) => position > (positions[index - 1] ?? -1),
+        ),
+    );
+    assert.match(page, /<link rel="icon"[^>]+href="data:image\/svg\+xml,/);
+});
+
 test("wall hit zones meet at groove midpoints and reach the board edges", async () => {
     for (const size of [3, 5, 9]) {
         const { drawn } = await ui(snapshot({ state: { size } }));
@@ -360,6 +397,37 @@ test("unavailable orientation previews without submitting and legal walls take k
         await new Promise(setImmediate);
     }
     assert.equal(requests.length, 4);
+});
+
+test("touch previews an orientation and places it only on a second tap", async () => {
+    const { board, drawn, elements, requests } = await ui(
+        snapshot({ legal: ["b2v"] }),
+    );
+    const target = drawn("wall-target").find(
+        ({ dataset }) => dataset.anchor === "b2",
+    );
+    function tap(dx, dy) {
+        const event = { ...pointer(target, dx, dy), pointerType: "touch" };
+        board.events.pointerdown(event);
+        board.events.pointermove(event);
+        board.events.pointerleave(event);
+        board.events.click(event);
+    }
+    tap(0, -5);
+    assert.equal(elements["board-hint"].textContent, "Tap again to place b2v.");
+    assert.equal(drawn("preview")[0].attributes.class, "preview legal");
+    tap(5, 0);
+    assert.equal(
+        elements["board-hint"].textContent,
+        "Wall b2h is unavailable.",
+    );
+    tap(0, -5);
+    assert.equal(requests.length, 2);
+    tap(0, -5);
+    assert.deepEqual(requests.at(-1), [
+        "/api/games/game/actions",
+        { action: "b2v" },
+    ]);
 });
 
 test("setup lists available players and shows network startup and rejection", async () => {
@@ -554,7 +622,7 @@ test("probability chart polls on human turns and truncates after undo or a new g
     assert.equal(withClass(chart, "probability-line").length, 1);
     assert.equal(
         withClass(chart, "probability-reference")[0].attributes.y1,
-        "60",
+        "69",
     );
     const points = withClass(chart, "probability-point");
     assert.equal(points.length, 2);
@@ -563,7 +631,7 @@ test("probability chart polls on human turns and truncates after undo or a new g
     );
 
     const target = withClass(chart, "probability-target")[0];
-    chart.events.pointermove({ target, pointerId: 1, clientX: 295 / 2 + 10 });
+    chart.events.pointermove({ target, pointerId: 1, clientX: 323 / 2 + 10 });
     assert.equal(
         elements["probability-detail"].textContent,
         "Ply 1 / c2 / South 84.0% / North 16.0%",
@@ -614,6 +682,19 @@ test("four-player chart shows each seat and leaves gaps for unscored positions",
     );
     assert.ok(lines.every(({ attributes }) => /^M .* M /.test(attributes.d)));
     assert.equal(withClass(chart, "probability-point").length, 8);
+    chart.resize(290);
+    assert.equal(chart.attributes.viewBox, "0 0 290 156");
+    assert.equal(chart.attributes["aria-valuenow"], "2");
+    const labels = withClass(chart, "probability-label");
+    assert.deepEqual(labels.map(({ textContent }) => textContent).sort(), [
+        "East",
+        "North",
+        "South",
+        "West",
+    ]);
+    const ys = labels.map(({ attributes }) => Number(attributes.y));
+    assert.ok(ys.every((y, index) => !index || ys[index - 1] - y >= 16));
+    assert.ok(labels.every(({ attributes }) => Number(attributes.x) === 245));
     const bar = elements["probability-bar"];
     assert.equal(
         bar.attributes["aria-label"],
@@ -734,10 +815,7 @@ test("a forced pass uses the turn control or text for a reply", async () => {
     );
     assert.equal(elements.pass.hidden, true);
     assert.ok(!elements.pass.classes.has("suggested"));
-    assert.equal(
-        withClass(drawn("move-hints")[0], "pass-reply")[0].textContent,
-        "North would pass",
-    );
+    assert.equal(elements["pass-hints"].textContent, "North would pass");
 });
 
 test("chart, list and keyboard review the same position and block moves", async () => {
@@ -819,8 +897,12 @@ test("analysis and engine turns preserve the review and update the chart and mar
     assert.equal(board.children[0], grid);
     assert.deepEqual(drawn("pawn"), pawns);
     assert.equal(
-        elements["probability-headline"].textContent,
-        "South 32% (-23 on the last move)",
+        elements["probability-headline"].children[0].children[0].textContent,
+        "32%",
+    );
+    assert.equal(
+        elements["probability-change"].textContent,
+        "-23 pp on the last move",
     );
     const bar = elements["probability-bar"];
     assert.equal(
@@ -837,10 +919,14 @@ test("analysis and engine turns preserve the review and update the chart and mar
         mark,
     );
     const chart = elements["probability-chart"];
-    assert.equal(
-        withClass(chart, "probability-mark")[0].children[0].textContent,
-        mark,
+    const [marker] = withClass(
+        withClass(chart, "probability-marks")[0],
+        "probability-mark",
     );
+    const [, point] = withClass(chart, "probability-point");
+    assert.equal(marker.attributes.x, point.attributes.cx);
+    assert.equal(marker.attributes.y, point.attributes.cy);
+    assert.equal(marker.children[0].textContent, mark);
     assert.deepEqual(
         drawn("move-hints")[0].children.map(
             ({ attributes }) => attributes["aria-label"],

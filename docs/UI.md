@@ -3,7 +3,7 @@
 ![A 9x9 game against the search engine in the web UI](images/ui.png)
 
 From the repository checkout, start the server and open
-[http://127.0.0.1:8000](http://127.0.0.1:8000) in a desktop browser. When
+[http://127.0.0.1:8000](http://127.0.0.1:8000) in a browser. When
 running from WSL2, open the same address in your Windows browser.
 
 ```sh
@@ -61,25 +61,35 @@ search analyser.
   count, and walls per player. Set each seat to human or engine. Engine
   seats have a player option and a time limit per move in milliseconds.
   Starting a game replaces the server's current game.
-- Click a highlighted square to move your pawn toward the edge marked
-  in your seat color. Hover over a groove to preview a wall at the nearest
+- The page follows your system's light or dark appearance. Pawns show
+  seat initials, and each goal edge uses that seat's line pattern. On a
+  [narrow screen](images/ui-phone.png) the turn and the win probability
+  follow the board.
+- Select a highlighted square to move your pawn toward your goal edge.
+  Hover over a groove to preview a wall at the nearest
   junction along that groove. Near the junction, aim to the left or right
   for a horizontal wall, or above or below for a vertical wall. A tie
-  previews a horizontal wall. Click a green preview to place the wall.
-  A red preview is unavailable. With the keyboard, Tab to each legal wall
-  to preview it and press Enter or Space to place it.
+  previews a horizontal wall. On a touchscreen, tap the groove to preview
+  a wall and tap the same spot again to place it. The hint below the board
+  says whether the wall is available. With the keyboard, Tab to a legal
+  square or wall and press Enter or Space to play it.
 - A ring marks the square the last pawn move came from. If the most recent
-  action was a wall placement, that wall is brighter until the next action.
-- **Win probability** shows the chances at the displayed position above the
-  chart and in the bar beside the board. The chart starts at ply 0.
-  Two-player games plot South with a 50% reference line. Four-player
-  games plot all seats.
+  action was a wall placement, that wall is thicker until the next action.
+- **Win probability** shows the chances at the displayed position and the
+  change since the last move in percentage points. The chart starts at
+  ply 0. Two-player games plot South with a 50% reference line.
+  Four-player games use a different line pattern and an end label for
+  each seat. The bar beside the board shows the chances for all seats.
 - Select a move in the list or tap, click, or drag across the chart to
   review a position. Left and Right step through the game. Home goes to
   the start. End, Escape, and **Back to live** return to the current
   position. You can only play moves at the live position.
+  ![Reviewing a mistake in the light appearance](images/ui-review.png)
+
 - The list and chart mark losses in the mover's win probability of at least
-  10, 20, and 30 percentage points with `?!`, `?`, and `??`. The mark
+  10, 20, and 30 percentage points with `?!`, `?`, and `??`. The symbols
+  appear on the line at the move. Select a ply to see its mark when
+  several marks are close together. The mark
   shows the recommended move and the mover's chance before the move.
   A mark requires probabilities on both sides of the move and is skipped
   if the mover followed the recommendation.
@@ -87,7 +97,7 @@ search analyser.
   for the expected reply. During review, a dotted outline shows what was
   actually played next, even with **Best move** off. A recommended pass
   highlights **Pass turn** in live play. Passes in review appear as text
-  above the board.
+  below the board.
 - The **Engine analysis** panel shows depth, evaluation, and principal
   variation from the engine seat's search when it supplies them. The
   evaluation names that seat and gives mate distances in plies.
