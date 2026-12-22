@@ -94,6 +94,19 @@ split it by responsibility.
 `noqa` and other inline lint, type, formatting, and coverage suppressions in
 tracked source files. Fix the reported issue in the source.
 
+## Lint limits
+
+- Actionlint and offline zizmor check workflows. Zizmor also checks
+  composite actions. Both must report zero findings.
+- Vulture rejects unused Python code at 80% confidence or higher.
+  Complexipy limits Python cognitive complexity to 15.
+- JSCPD rejects clones of at least 8 lines and 50 tokens in production
+  source. Test fixtures and cases repeat setup to stay readable on their
+  own. Only source formats are scanned, so preset data and lock files are
+  outside the clone check.
+- Tracked source files may have at most 1,000 lines, including comments
+  and blank lines.
+
 ## JavaScript
 
 Use the Node.js version pinned in CI and install the locked tools with

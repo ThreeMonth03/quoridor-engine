@@ -2,9 +2,9 @@
 
 #include <quoridor/mcts/selfplay.hpp>
 #include <quoridor/nn/encoding.hpp>
+#include <quoridor/python/array_storage.hpp>
 #include <quoridor/rules/notation.hpp>
 
-#include <pybind11/numpy.h>
 #include <pybind11/stl.h>
 
 #include <algorithm>
@@ -54,14 +54,6 @@ void check_matrix(const py::array & array, py::ssize_t columns, py::ssize_t rows
     }
 }
 
-bool overlap(const py::array & first, const py::array & second)
-{
-    const auto first_address = reinterpret_cast<std::uintptr_t>(first.data());
-    const auto second_address = reinterpret_cast<std::uintptr_t>(second.data());
-    return first_address <= second_address ? second_address - first_address < static_cast<std::uintptr_t>(first.nbytes())
-                                           : first_address - second_address < static_cast<std::uintptr_t>(second.nbytes());
-}
-
 std::span<const float> floats(const py::array & array)
 {
     return {static_cast<const float *>(array.data()), static_cast<std::size_t>(array.size())};
@@ -82,7 +74,7 @@ std::size_t collect(mcts::SelfPlayPool & pool, py::handle features_out, py::hand
     {
         throw py::value_error("mask_out must have bool or uint8 dtype");
     }
-    if (!features.writeable() || !mask.writeable() || overlap(features, mask))
+    if (!features.writeable() || !mask.writeable() || arrays_overlap(features, mask))
     {
         throw py::value_error("features_out and mask_out must be writable and disjoint");
     }

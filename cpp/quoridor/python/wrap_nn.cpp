@@ -1,9 +1,9 @@
 #include <quoridor/python/wrap_nn.hpp>
 
 #include <quoridor/nn/encoding.hpp>
+#include <quoridor/python/array_storage.hpp>
 #include <quoridor/rules/notation.hpp>
 
-#include <pybind11/numpy.h>
 #include <pybind11/stl.h>
 
 #include <cstdint>
@@ -50,14 +50,6 @@ void check_float_storage(const py::array & features)
     {
         throw py::value_error("features must be an aligned, C-contiguous native float32 array");
     }
-}
-
-bool arrays_overlap(const py::array & first, const py::array & second)
-{
-    const auto first_address = reinterpret_cast<std::uintptr_t>(first.data());
-    const auto second_address = reinterpret_cast<std::uintptr_t>(second.data());
-    return first_address <= second_address ? second_address - first_address < static_cast<std::uintptr_t>(first.nbytes())
-                                           : first_address - second_address < static_cast<std::uintptr_t>(second.nbytes());
 }
 
 void encode_batch(const py::list & states, py::handle features, py::handle legal_mask)
