@@ -1,5 +1,7 @@
 """Serve a trained Quoridor network over QTP."""
 
+from __future__ import annotations
+
 import argparse
 import random
 import sys
@@ -103,7 +105,7 @@ def _emit(line: str) -> None:
     print(line, flush=True)
 
 
-def _report(info: dict, seat: int, players: int) -> None:
+def _report(info: _core._SearchProgress, seat: int, players: int) -> None:
     value = float(info["value"][seat])
     # Four-player values are outcome shares, so even chances are worth 1/4.
     neutral = 0.25 if players == 4 else 0.0
@@ -349,7 +351,7 @@ class _Session:
         seat = state.current_player
         players = self.game["players"]
 
-        def progress(info: dict) -> None:
+        def progress(info: _core._SearchProgress) -> None:
             _report(info, seat, players)
 
         try:

@@ -6,6 +6,7 @@ import threading
 from collections.abc import Callable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
+from io import TextIOWrapper
 from queue import Empty, Queue
 from time import monotonic
 from types import TracebackType
@@ -67,6 +68,15 @@ class State(TypedDict):
     record: list[str] | None
 
 
+class _InfoFields(TypedDict, total=False):
+    score_type: str
+    score: int
+    nodes: int
+    nps: int
+    time: int
+    pv: tuple[str, ...]
+
+
 def _parse_option(line: str) -> tuple[str, Option]:
     match line.split(" "):
         case ["option", "name", name, "type", "string", "default", default]:
@@ -120,7 +130,8 @@ def _parse_info(line: str) -> Info:
     words = line.split(" ")
     if words[1:2] != ["depth"]:
         raise ValueError(line)
-    values = {"depth": int(words[2])}
+    depth = int(words[2])
+    values: _InfoFields = {}
     index = 3
     for key in ("score", "nodes", "nps", "time", "pv"):
         if words[index : index + 1] != [key]:
@@ -140,7 +151,7 @@ def _parse_info(line: str) -> Info:
             index += 2
     if index != len(words):
         raise ValueError(line)
-    return Info(**values)
+    return Info(depth, **values)
 
 
 def _parse_state(payload: str) -> State:
@@ -244,8 +255,10 @@ class Engine:
         self.close()
 
     def _read_stdout(self) -> None:
+        stdout = self._process.stdout
+        assert isinstance(stdout, TextIOWrapper)
         try:
-            with self._process.stdout as stdout:
+            with stdout:
                 stdout.reconfigure(newline="\n")
                 for line in stdout:
                     self._responses.put(line)
@@ -259,7 +272,9 @@ class Engine:
             self._responses.put(None)
 
     def _write_stdin(self) -> None:
-        with suppress(BrokenPipeError), self._process.stdin as stdin:
+        stdin = self._process.stdin
+        assert stdin is not None
+        with suppress(BrokenPipeError), stdin:
             while request := self._writes.get():
                 line, done = request
                 try:

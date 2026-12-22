@@ -5,7 +5,7 @@ import sys
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TypedDict
+from typing import TypedDict, cast
 
 from quoridor.reference.rules import Config
 
@@ -91,7 +91,7 @@ def _engine(value: dict) -> EngineConfig:
     resolved = tuple(
         word.replace("{python}", sys.executable) for word in command
     )
-    return EngineConfig(name, resolved, options, go, timeout)
+    return EngineConfig(name, resolved, options, cast(GoLimits, go), timeout)
 
 
 def load_config(

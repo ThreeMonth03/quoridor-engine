@@ -1,5 +1,7 @@
 """Feed native MCTS pools with batches from one network evaluator."""
 
+from __future__ import annotations
+
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -31,7 +33,7 @@ class _Pool:
 
     def advance(
         self, prediction: Evaluation | None = None
-    ) -> tuple[int, list[dict]]:
+    ) -> tuple[int, list[_core._GameResult]]:
         if prediction is not None:
             self.pool.submit(*prediction)
         count = self.pool.collect(self.features, self.legal_mask)
@@ -51,7 +53,7 @@ class SizeStats:
 class SelfPlayResult:
     """Report a generation's training targets and throughput counters."""
 
-    samples: list[dict] = field(default_factory=list)
+    samples: list[_core._Sample] = field(default_factory=list)
     games: int = 0
     plies: int = 0
     draws: int = 0
@@ -62,7 +64,7 @@ class SelfPlayResult:
     pool_wait_seconds: float = 0.0
     by_size: dict[int, SizeStats] = field(default_factory=dict)
 
-    def record(self, size: int, games: list[dict]) -> None:
+    def record(self, size: int, games: list[_core._GameResult]) -> None:
         """Count all finished games, including those without samples."""
         stats = self.by_size[size]
         stats.games += len(games)

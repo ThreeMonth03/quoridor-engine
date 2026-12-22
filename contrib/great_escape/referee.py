@@ -11,7 +11,6 @@ from collections import deque
 from collections.abc import Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass, field
-from typing import Self
 
 SIZE = 9
 ROUND_LIMIT = 100
@@ -51,7 +50,7 @@ class Wall:
             return ((x - 1, y), (x, y)), ((x - 1, y + 1), (x, y + 1))
         raise IllegalActionError("wall leaves the board")
 
-    def crossing(self) -> Self:
+    def crossing(self) -> "Wall":
         """Return the perpendicular wall with the same midpoint."""
         if self.orientation == "H":
             return Wall(self.x + 1, self.y - 1, "V")
@@ -363,6 +362,7 @@ def play_match(
     board = random_board(len(commands), rng, three_walls)
     arrived: list[int] = []
     forfeits: list[Forfeit] = []
+    _round_number = 0
     with ExitStack() as stack:
         bots = []
         for seat, command in enumerate(commands):

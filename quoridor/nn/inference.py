@@ -7,14 +7,15 @@ from typing import Self
 
 import numpy as np
 import torch
+from numpy.typing import NDArray
 from torch import Tensor, nn
 from torch.nn.utils import fuse_conv_bn_eval
 
 from quoridor.nn.config import InferenceConfig, ModelConfig
 from quoridor.nn.model import Network
 
-type Evaluation = tuple[np.ndarray, np.ndarray]
-type Evaluate = Callable[[np.ndarray, np.ndarray], Evaluation]
+type Evaluation = tuple[NDArray[np.float32], NDArray[np.float32]]
+type Evaluate = Callable[[NDArray[np.float32], NDArray[np.uint8]], Evaluation]
 
 SEARCH_BATCH_SIZE = 8
 SEARCH_INFERENCE = InferenceConfig(batch_buckets=(1, 2, 4, SEARCH_BATCH_SIZE))
@@ -62,9 +63,12 @@ class FoldedNetwork(nn.Module):
         for layers in self.trunk.modules():
             if isinstance(layers, nn.Sequential):
                 for index in range(1, len(layers)):
-                    if isinstance(layers[index], nn.BatchNorm2d):
+                    norm = layers[index]
+                    if isinstance(norm, nn.BatchNorm2d):
+                        convolution = layers[index - 1]
+                        assert isinstance(convolution, nn.Conv2d)
                         layers[index - 1] = fuse_conv_bn_eval(
-                            layers[index - 1], layers[index]
+                            convolution, norm
                         )
                         layers[index] = nn.Identity()
 
@@ -91,8 +95,10 @@ class Evaluator:
         self.device = device
         self.dtype = torch.float16 if device.type == "cuda" else torch.float32
         self.batch_buckets = config.batch_buckets
-        self.model = FoldedNetwork(model).to(
-            device=device, dtype=self.dtype, memory_format=_layout(device)
+        self.model = (
+            FoldedNetwork(model)
+            .to(device=device, dtype=self.dtype)
+            .to(memory_format=_layout(device))
         )
         self.compiled = config.compile and device.type == "cuda"
         self.forward = (

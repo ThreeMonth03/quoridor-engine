@@ -78,6 +78,7 @@ class Network(nn.Module):
             return policy, value
         opponent = None
         if self.opponent_policy is not None:
+            assert self.opponent_pass_logit is not None
             opponent = torch.cat(
                 (
                     self.opponent_policy(spatial).flatten(1),

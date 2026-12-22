@@ -115,8 +115,12 @@ class GameServer(ThreadingHTTPServer):
 class Handler(BaseHTTPRequestHandler):
     """Dispatch HTTP requests to static files or the game API."""
 
-    server: GameServer
     timeout = 5
+
+    @property
+    def _game_server(self) -> GameServer:
+        assert isinstance(self.server, GameServer)
+        return self.server
 
     def log_request(self, code="-", size="-") -> None:
         """Keep frequent polling requests out of the server log."""
@@ -125,7 +129,8 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.partition("?")[0]
         if path == "/api/options":
             self._json(
-                HTTPStatus.OK, {"engine_players": self.server.engine_players}
+                HTTPStatus.OK,
+                {"engine_players": self._game_server.engine_players},
             )
             return
         if path in _STATIC_FILES:
@@ -138,7 +143,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         match = _GAME_PATH.fullmatch(path)
         if match and match[2] is None:
-            game = self.server.game(match[1])
+            game = self._game_server.game(match[1])
             if game is not None:
                 self._json(HTTPStatus.OK, game.snapshot())
                 return
@@ -149,17 +154,22 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path == "/api/games":
                 config = Config.from_json(self._read_json())
-                self._json(HTTPStatus.CREATED, self.server.new_game(config))
+                self._json(
+                    HTTPStatus.CREATED, self._game_server.new_game(config)
+                )
                 return
             match = _GAME_PATH.fullmatch(path)
-            game = self.server.game(match[1]) if match and match[2] else None
+            action = match[2] if match else None
+            game = (
+                self._game_server.game(match[1]) if match and action else None
+            )
             if game is None:
                 self._error(HTTPStatus.NOT_FOUND, "Game or resource not found")
                 return
             data = self._read_json()
             snapshot = (
                 game.play(data.get("action"))
-                if match[2] == "/actions"
+                if action == "/actions"
                 else game.undo()
             )
             self._json(HTTPStatus.OK, snapshot)
