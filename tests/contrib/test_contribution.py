@@ -88,6 +88,14 @@ class PullRequestTests(unittest.TestCase):
             ["closing directive outside the Issue section: line 15"],
         )
 
+    def test_text_after_a_malformed_comment_end_is_checked(self):
+        # GitHub shows the text after "--!>" to readers.
+        body = _body("##", PR_CONTENT) + "\n<!-- note --!> Closes #9"
+        self.assertEqual(
+            contribution.validate_pr(body),
+            ["closing directive outside the Issue section: line 15"],
+        )
+
     def test_one_positive_directive_per_line_in_issue_section(self):
         keywords = (
             "Close",

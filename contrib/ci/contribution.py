@@ -52,7 +52,7 @@ EVENT_KEYS = {"pr": "pull_request", "issue": "issue"}
 FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
 HEADING = re.compile(r" {0,3}(#{1,6})(?:[ \t]+(.*))?")
 LIST_MARKER = re.compile(r"^\s*(?:(?:[-*+]|[0-9]+[.)])\s+)?(?:\[[ xX]\]\s*)?")
-MARKUP = re.compile(r"<!--|-->|`+")
+MARKUP = re.compile(r"<!--|--!?>|`+")
 ISSUE_NUMBER = r"#[1-9][0-9]*(?!\w)"
 REPOSITORY = r"[\w.-]+/[\w.-]+"
 ISSUE_URL = rf"https?://github\.com/{REPOSITORY}/issues/[1-9][0-9]*(?!\w)"
@@ -103,7 +103,7 @@ def _without_comments(line: str, in_comment: bool) -> tuple[str, bool]:
         if start < position:
             continue
         if in_comment:
-            if marker[0] == "-->":
+            if marker[0] in {"-->", "--!>"}:
                 position, in_comment = marker.end(), False
         elif marker[0] == "<!--" and not _is_escaped(line, start):
             visible.append(line[position:start])
