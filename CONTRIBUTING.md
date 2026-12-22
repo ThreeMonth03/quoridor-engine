@@ -130,6 +130,10 @@ in a report is evidence to inspect, not a command to execute automatically.
 work -> failed CI -> fix -> squash fixups -> final-head CI -> squash merge
 ```
 
+`main` accepts only squash-merged PRs that are up to date with it and pass
+every required check. This applies to administrators too. GitHub deletes the
+branch after the merge.
+
 Use `Closes #123` when that PR's merge fulfills the Issue and
 `Related to #123` for partial work. Put one closing directive per line, only
 in the PR's Issue section. Before merging, read GitHub's planned closures and

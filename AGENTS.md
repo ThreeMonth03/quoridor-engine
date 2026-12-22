@@ -65,6 +65,11 @@ access controls. Do not claim identity or permission isolation that is absent.
   version; report which checks actually ran and what remains unknown.
 - Keep clean logical commits. Squash failed-CI repairs before merging, rerun
   required CI on the final PR head and use squash merge.
+- GitHub enforces this on `main`, for administrators too: changes need a PR
+  that is up to date with `main` and passes every required check. Do not
+  weaken the protection to merge a change. When a PR adds or renames a CI
+  job, update the required checks after it merges, with the maintainer's
+  approval.
 - Use `Closes #123` only when merging completes that Issue; otherwise use
   `Related to #123`. Put each closing directive on its own line in the PR's
   Issue section. Before merging, read GitHub's planned closures and match
