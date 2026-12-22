@@ -6,6 +6,7 @@ import argparse
 import random
 import sys
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from pickle import UnpicklingError
@@ -15,7 +16,7 @@ import torch
 
 from quoridor import _core
 from quoridor.nn.config import InferenceConfig
-from quoridor.nn.inference import Evaluator, resolve_device
+from quoridor.nn.inference import Evaluate, Evaluator, resolve_device
 
 DEFAULT_SIMULATIONS = 800
 MAX_BATCH_SIZE = 64
@@ -142,8 +143,15 @@ class _SearchRequest:
 
 
 class _Session:
-    def __init__(self, evaluate: Evaluator) -> None:
+    def __init__(
+        self,
+        evaluate: Evaluate,
+        name: str,
+        validate_game: Callable[[int, int], None] | None,
+    ) -> None:
         self.evaluate = evaluate
+        self.name = name
+        self.validate_game = validate_game
         self.game = {"size": 9, "players": 2, "walls": 10, "max_plies": 0}
         self.state = _core.GameState(**self.game)
         self.history: list[tuple[str, _core.GameState]] = []
@@ -253,7 +261,7 @@ class _Session:
         return without_args[name]() or "ok"
 
     def _handshake(self) -> None:
-        _emit("id name quoridor-nn")
+        _emit(f"id name {self.name}")
         _emit("id version 0.1.0")
         _emit(
             "option name player type combo default search var "
@@ -274,6 +282,8 @@ class _Session:
         config.setdefault("players", 2)
         config.setdefault("walls", 5 if config["players"] == 4 else 10)
         config.setdefault("max_plies", 0)
+        if self.validate_game is not None:
+            self.validate_game(config["size"], config["players"])
         self.state = _core.GameState(**config)
         self.game = config
         self.history.clear()
@@ -379,7 +389,7 @@ class _Session:
         try:
             move, _, _, _ = _core.search(
                 state,
-                self.evaluate.__call__,
+                self.evaluate,
                 simulations=limits.get("nodes")
                 if limits
                 else self.simulations,
@@ -397,6 +407,16 @@ class _Session:
             print(error, file=sys.stderr, flush=True)
             raise ValueError("search failed") from None
         return f"bestmove {move}"
+
+
+def serve(
+    evaluate: Evaluate,
+    *,
+    name: str = "quoridor-nn",
+    validate_game: Callable[[int, int], None] | None = None,
+) -> None:
+    """Serve an evaluator with native search over QTP."""
+    _Session(evaluate, name, validate_game).run()
 
 
 def main() -> None:
@@ -428,7 +448,7 @@ def main() -> None:
         UnpicklingError,
     ) as error:
         parser.error(str(error))
-    _Session(evaluate).run()
+    serve(evaluate)
 
 
 if __name__ == "__main__":

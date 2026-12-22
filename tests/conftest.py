@@ -35,6 +35,17 @@ ALLOWED_SKIPS = {
                 "test_quit_during_search_with_stdin_open",
             ),
         ),
+        # CI does not install the external TorchScript weights.
+        (
+            "external/test_claustrophobia",
+            "set QUORIDOR_CLAUSTROPHOBIA_WEIGHTS to champion.pt",
+            (
+                "test_real_policy_mass_and_values",
+                "test_passes_shared_qtp_conformance",
+                "test_qtp_supported_games",
+                "test_qtp_search_limits_and_stop",
+            ),
+        ),
         # CI uses CPU runners.
         (
             "nn/test_engine",

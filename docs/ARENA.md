@@ -57,6 +57,39 @@ includes the opening. Opening moves have zero recorded search time.
 Forfeits identify the offending seat and reason, with a replay that ends
 at the last legal position.
 
+## Compare with Claustrophobia
+
+Build the Python extension and get the
+[Claustrophobia v1.3.1 weights](../contrib/external/README.md#claustrophobia-qtp-adapter).
+Copy the built-in configuration and replace `CHECKPOINT.pt` with the
+path to the checkpoint to test.
+
+```sh
+export QUORIDOR_CLAUSTROPHOBIA_WEIGHTS="$HOME/.cache/quoridor-engine/external/claustrophobia/champion.pt"
+mkdir -p runs
+cp quoridor/arena/configs/nn-vs-claustrophobia.toml runs/nn-vs-claustrophobia.toml
+# Set the checkpoint path in runs/nn-vs-claustrophobia.toml.
+python -m quoridor.arena --config runs/nn-vs-claustrophobia.toml \
+    --out runs/nn-vs-claustrophobia --json
+```
+
+The configuration uses CUDA for both networks, 100 games, and 400 nodes
+per side. Each pair swaps seats on the same four-ply random opening.
+Both engines use the native neural search. To repeat the one-node match,
+set both `go` limits to `{ nodes = 1 }` and pass `--games 60`.
+Set both `--device` arguments to `cpu` for a CPU run.
+
+The generation 2000 network of the first 9x9 run loses this match clearly:
+
+| Nodes per move | Games | Wins | Draws | Losses | Elo (95% CI) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 60 | 17 | 0 | 43 | -161 +/- 98 |
+| 400 | 100 | 11 | 0 | 89 | -363 +/- 109 |
+
+Equal nodes compare the networks, not the two projects: the external
+network runs inside this project's search. It has 7.1 million parameters,
+15 times as many as the generation 2000 network.
+
 ## Search strength
 
 The table records how the alpha-beta search of #20 was tuned. Each stage
