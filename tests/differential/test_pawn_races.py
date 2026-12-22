@@ -75,19 +75,25 @@ def move_score(child_score):
     return 0
 
 
-def retrograde(graph):
-    """Visit predecessors in order of increasing distance to a goal."""
+def predecessors_of(graph):
     predecessors = [[] for _ in graph]
-    pending = [len(edges) for edges in graph]
-    scores = [0] * len(graph)
-    ready = deque()
     for node, edges in enumerate(graph):
         for child in edges.values():
             if child != GOAL:
                 predecessors[child].append(node)
-        if GOAL in edges.values():
-            scores[node] = WIN_SCORE - 1
-            ready.append(node)
+    return predecessors
+
+
+def retrograde(graph):
+    """Visit predecessors in order of increasing distance to a goal."""
+    predecessors = predecessors_of(graph)
+    pending = [len(edges) for edges in graph]
+    ready = deque(
+        node for node, edges in enumerate(graph) if GOAL in edges.values()
+    )
+    scores = [0] * len(graph)
+    for node in ready:
+        scores[node] = WIN_SCORE - 1
 
     while ready:
         child = ready.popleft()

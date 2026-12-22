@@ -8,6 +8,7 @@ CLANG_TIDY ?= clang-tidy
 RUFF ?= ruff
 BASEDPYRIGHT ?= basedpyright
 NODE ?= node
+JSCPD ?= contrib/lint/node_modules/.bin/jscpd
 
 PYTHON_CONFIG = -DPython_EXECUTABLE="$(shell $(PYTHON) -c 'import sys; print(sys.executable)')"
 PYTHON_BUILD_OVERRIDE = $(if $(QUORIDOR_BUILD_PYTHON),-DQUORIDOR_BUILD_PYTHON=$(QUORIDOR_BUILD_PYTHON))
@@ -38,10 +39,16 @@ test: gtest
 
 lint: lint-coverage
 	$(SOURCE_CHECKS) suppressions
+	$(SOURCE_CHECKS) length
 	$(PYTHON) contrib/lint/check_layers.py
 	$(SOURCE_CHECKS) lint --clang-format "$(CLANG_FORMAT)" --node "$(NODE)"
 	$(RUFF) check
 	$(RUFF) format --check
+	actionlint -shellcheck= -pyflakes=
+	$(SOURCE_CHECKS) workflows
+	$(JSCPD) --config contrib/lint/jscpd.json --cross-formats cpp,cpp-header --workers 1 --exit-code .
+	$(SOURCE_CHECKS) unused
+	complexipy . --max-complexity-allowed 15 --failed --plain
 
 lint-coverage:
 	$(SOURCE_CHECKS) coverage --ruff "$(RUFF)"

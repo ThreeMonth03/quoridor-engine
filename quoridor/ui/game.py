@@ -90,6 +90,25 @@ class Analysis:
     pv: tuple[str, ...] = ()
     win_probability: list[float] | None = None
 
+    @classmethod
+    def from_search(
+        cls, ply: int, players: int, action: str, info: Info | None
+    ) -> "Analysis":
+        """Record the chosen action and the latest search information."""
+        seat = ply % players
+        if info is None:
+            return cls(ply, seat=seat, action=action, pv=(action,))
+        return cls(
+            ply,
+            seat=seat,
+            depth=info.depth,
+            score_type=info.score_type,
+            score=info.score,
+            action=action,
+            pv=info.pv if info.pv[:1] == (action,) else (action,),
+            win_probability=seat_probabilities(players, seat, info),
+        )
+
 
 class Game:
     """Own the QTP processes and serialize searches in one worker."""
@@ -347,7 +366,6 @@ class Game:
         engine = self._analysis_engine
         assert engine is not None
         players = len(self._seats)
-        seat = ply % players
         latest: Info | None = None
 
         def publish(info: Info) -> None:
@@ -371,22 +389,8 @@ class Game:
             )
             with self._changed:
                 if not self._closed and not self._analysis_obsolete(epoch):
-                    pv = latest.pv if latest is not None else ()
                     self._analysis.append(
-                        Analysis(
-                            ply=ply,
-                            seat=seat,
-                            depth=latest.depth if latest else None,
-                            score_type=latest.score_type if latest else None,
-                            score=latest.score if latest else None,
-                            action=action,
-                            pv=pv if pv[:1] == (action,) else (action,),
-                            win_probability=(
-                                seat_probabilities(players, seat, latest)
-                                if latest
-                                else None
-                            ),
-                        )
+                        Analysis.from_search(ply, players, action, latest)
                     )
         except QtpError as error:
             with self._changed:

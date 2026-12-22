@@ -1,0 +1,6 @@
+rules:
+  dangerous-triggers:
+    ignore:
+      # The alert checks out main and handles only runs from the same repository
+      # triggered by a push, schedule or manual dispatch.
+      - main-alert.yml

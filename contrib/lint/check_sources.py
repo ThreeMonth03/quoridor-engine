@@ -1,4 +1,4 @@
-"""Check source coverage and suppressions, and run lint tools."""
+"""Check source limits, coverage and suppressions, and run lint tools."""
 
 import argparse
 import json
@@ -14,7 +14,20 @@ _CPP_UNITS = {".C", ".c", ".cc", ".cpp", ".cxx"}
 _CPP_HEADERS = {".h", ".hh", ".hpp", ".hxx", ".inl", ".ipp", ".tpp"}
 _JS = {".js", ".cjs", ".mjs"}
 _SOURCE_SUFFIXES = _CPP_UNITS | _CPP_HEADERS | _JS | {".py", ".pyi"}
+_LINE_LIMIT_SUFFIXES = _SOURCE_SUFFIXES | {
+    ".bash",
+    ".cmake",
+    ".css",
+    ".html",
+    ".sh",
+    ".yaml",
+    ".yml",
+}
+_BUILD_SOURCES = {"CMakeLists.txt", "Makefile"}
+_MAX_SOURCE_LINES = 1000
 _LINT_DIR = Path("contrib/lint")
+_WORKFLOWS = Path(".github/workflows")
+_MAIN_ALERT = _WORKFLOWS / "main-alert.yml"
 # Split directive names so the checker can scan its own source.
 _SUPPRESSIONS = re.compile(
     r"""\b(?:
@@ -88,6 +101,51 @@ def check_suppressions() -> int:
                         file=sys.stderr,
                     )
                     failed = 1
+    return failed
+
+
+def check_length() -> int:
+    """Report tracked source files over the line limit."""
+    failed = 0
+    for path in sorted(git_files("--cached")):
+        is_source = (
+            path.suffix in _LINE_LIMIT_SUFFIXES or path.name in _BUILD_SOURCES
+        )
+        if not is_source:
+            continue
+        with path.open(encoding="utf-8") as source:
+            count = sum(1 for _ in source)
+        if count > _MAX_SOURCE_LINES:
+            print(
+                f"{path}: {count} lines (limit {_MAX_SOURCE_LINES})",
+                file=sys.stderr,
+            )
+            failed = 1
+    return failed
+
+
+def audit_workflows(paths: set[Path]) -> int:
+    """Audit all workflows and actions, with one file-specific config."""
+    inputs = {
+        path
+        for path in paths
+        if (path.parent == _WORKFLOWS and path.suffix in {".yml", ".yaml"})
+        or path.name in {"action.yml", "action.yaml"}
+    }
+    command = ["zizmor", "--offline", "--strict-collection"]
+    failed = 0
+    other = sorted(inputs - {_MAIN_ALERT})
+    if other:
+        failed = subprocess.run(
+            [*command, "--no-config", "--no-ignores", "--", *other],
+            check=False,
+        ).returncode
+    if _MAIN_ALERT in inputs:
+        alert = subprocess.run(
+            [*command, "--config", _LINT_DIR / "zizmor.yml", _MAIN_ALERT],
+            check=False,
+        )
+        return failed or alert.returncode
     return failed
 
 
@@ -183,7 +241,16 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "action",
-        choices=["coverage", "suppressions", "lint", "format", "tidy"],
+        choices=[
+            "coverage",
+            "suppressions",
+            "length",
+            "unused",
+            "workflows",
+            "lint",
+            "format",
+            "tidy",
+        ],
     )
     parser.add_argument("--ruff", default="ruff")
     parser.add_argument("--clang-format", default="clang-format")
@@ -193,7 +260,16 @@ def main() -> int:
 
     if args.action == "suppressions":
         return check_suppressions()
+    if args.action == "length":
+        return check_length()
     paths = git_files("--cached", "--others", "--exclude-standard")
+    if args.action == "workflows":
+        return audit_workflows(paths)
+    if args.action == "unused":
+        python = sorted(path for path in paths if path.suffix == ".py")
+        vulture = [sys.executable, "-m", "vulture", "--min-confidence", "80"]
+        subprocess.run([*vulture, *python], check=True)
+        return 0
     if args.action == "coverage":
         return check_coverage(paths, args.ruff)
     if args.action == "tidy":

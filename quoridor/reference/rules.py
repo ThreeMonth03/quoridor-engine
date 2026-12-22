@@ -191,6 +191,19 @@ def _can_step(
     return 0 <= end[0] < size and 0 <= end[1] < size and edge not in blocked
 
 
+def _jump_targets(
+    pawn: Square, direction: Square, size: int, blocked: set[Edge]
+) -> tuple[Square, ...]:
+    beyond = _offset(pawn, direction)
+    if _can_step(pawn, beyond, size, blocked):
+        return (beyond,)
+    dx, dy = direction
+    sideways = (_offset(pawn, (-dy, dx)), _offset(pawn, (dy, -dx)))
+    return tuple(
+        square for square in sideways if _can_step(pawn, square, size, blocked)
+    )
+
+
 def _pawn_moves(state: State, blocked: set[Edge]) -> set[Square]:
     start = state.pawns[state.current_player]
     occupied = set(state.pawns)
@@ -203,18 +216,11 @@ def _pawn_moves(state: State, blocked: set[Edge]) -> set[Square]:
         if adjacent not in occupied:
             destinations.add(adjacent)
             continue
-        beyond = _offset(adjacent, direction)
-        if _can_step(adjacent, beyond, size, blocked):
-            if beyond not in occupied:
-                destinations.add(beyond)
-            continue
-        dx, dy = direction
-        for sideways in ((-dy, dx), (dy, -dx)):
-            target = _offset(adjacent, sideways)
-            if target not in occupied and _can_step(
-                adjacent, target, size, blocked
-            ):
-                destinations.add(target)
+        destinations.update(
+            square
+            for square in _jump_targets(adjacent, direction, size, blocked)
+            if square not in occupied
+        )
     return destinations
 
 

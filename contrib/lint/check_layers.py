@@ -50,7 +50,7 @@ def check_layers(root: Path) -> list[str]:
     cpp = root / "cpp"
     violations = []
     for source in sorted(cpp.rglob("*")):
-        if source.suffix not in {".cpp", ".hpp", ".h", ".cc"}:
+        if source.suffix not in {".cpp", ".hpp", ".h", ".cc", ".ipp"}:
             continue
         relative = source.relative_to(root)
         layer = _layer(cpp, source)

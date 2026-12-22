@@ -180,6 +180,28 @@ bool fits(Position const & position, Wall const & wall)
            (position.exits[wall.cells[0]] & position.exits[wall.cells[1]] & bit);
 }
 
+void visit_neighbors(Geometry const & geometry,
+                     Position const & position,
+                     int cell,
+                     distances_type & distances,
+                     std::array<int, CELLS> & queue,
+                     int & end)
+{
+    int exits = position.exits[cell];
+    for (int direction = 0; direction < DIRECTIONS; ++direction)
+    {
+        if (exits & (1 << direction))
+        {
+            int other = geometry.neighbors[cell][direction];
+            if (distances[other] == UNREACHABLE)
+            {
+                distances[other] = distances[cell] + 1;
+                queue[end++] = other;
+            }
+        }
+    }
+}
+
 distances_type goal_distances(Geometry const & geometry, Position const & position, int player)
 {
     distances_type distances;
@@ -193,20 +215,7 @@ distances_type goal_distances(Geometry const & geometry, Position const & positi
     }
     for (int head = 0; head < end; ++head)
     {
-        int cell = queue[head];
-        int exits = position.exits[cell];
-        for (int direction = 0; direction < DIRECTIONS; ++direction)
-        {
-            if (exits & (1 << direction))
-            {
-                int other = geometry.neighbors[cell][direction];
-                if (distances[other] == UNREACHABLE)
-                {
-                    distances[other] = distances[cell] + 1;
-                    queue[end++] = other;
-                }
-            }
-        }
+        visit_neighbors(geometry, position, queue[head], distances, queue, end);
     }
     return distances;
 }
@@ -234,19 +243,7 @@ int shortest_distance(Geometry const & geometry, Position const & position, int 
         {
             return distances[cell];
         }
-        int exits = position.exits[cell];
-        for (int direction = 0; direction < DIRECTIONS; ++direction)
-        {
-            if (exits & (1 << direction))
-            {
-                int other = geometry.neighbors[cell][direction];
-                if (distances[other] == UNREACHABLE)
-                {
-                    distances[other] = distances[cell] + 1;
-                    queue[end++] = other;
-                }
-            }
-        }
+        visit_neighbors(geometry, position, cell, distances, queue, end);
     }
     return UNREACHABLE;
 }

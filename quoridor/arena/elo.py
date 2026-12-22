@@ -44,6 +44,20 @@ class Rating:
     status: str
 
 
+def _count_decisive_pairs(
+    pairs: dict[tuple[str, str], PairCounts],
+    engines: tuple[str, ...],
+    seat: int,
+    *,
+    won: bool,
+) -> None:
+    engine = engines[seat]
+    for opponent in engines:
+        if opponent != engine:
+            first, second = sorted((engine, opponent))
+            pairs[first, second].add(engine if won else opponent)
+
+
 def count_outcomes(
     names: Sequence[str], games: Iterable[GameRecord]
 ) -> list[PairCounts]:
@@ -53,20 +67,12 @@ def count_outcomes(
     }
     for game in games:
         if game.loser is not None:
-            loser = game.engines[game.loser]
-            for winner in game.engines:
-                if winner != loser:
-                    first, second = sorted((winner, loser))
-                    pairs[first, second].add(winner)
-        elif game.winner is None:
+            _count_decisive_pairs(pairs, game.engines, game.loser, won=False)
+        elif game.winner is not None:
+            _count_decisive_pairs(pairs, game.engines, game.winner, won=True)
+        else:
             for pair in combinations(sorted(game.engines), 2):
                 pairs[pair].add(None)
-        else:
-            winner = game.engines[game.winner]
-            for loser in game.engines:
-                if winner != loser:
-                    first, second = sorted((winner, loser))
-                    pairs[first, second].add(winner)
     return list(pairs.values())
 
 

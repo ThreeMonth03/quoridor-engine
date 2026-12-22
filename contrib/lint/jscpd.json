@@ -1,0 +1,6 @@
+{
+  "minLines": 8,
+  "minTokens": 50,
+  "format": ["bash", "c", "cpp", "cpp-header", "css", "javascript", "markup", "python"],
+  "ignore": ["gtests/**", "tests/**"]
+}

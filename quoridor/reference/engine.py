@@ -175,21 +175,29 @@ class ReferenceEngine:
         threading.Thread(target=self._read_commands, daemon=True).start()
         pending: deque[str | None] = deque()
         while True:
-            if pending and self.stop_search is None:
-                event = pending.popleft()
-            else:
-                event = self.events.get()
-            if isinstance(event, SearchResult):
-                self._finish_search(event)
-            elif self.stop_search is not None:
-                if event == "quit":
-                    return
-                if event == "stop":
-                    self.stop_search.set()
-                else:
-                    pending.append(event)
-            elif event is None or not self._dispatch(event):
+            event = (
+                pending.popleft()
+                if pending and self.stop_search is None
+                else self.events.get()
+            )
+            if not self._handle_event(event, pending):
                 return
+
+    def _handle_event(
+        self, event: str | SearchResult | None, pending: deque[str | None]
+    ) -> bool:
+        if isinstance(event, SearchResult):
+            self._finish_search(event)
+            return True
+        if self.stop_search is None:
+            return event is not None and self._dispatch(event)
+        if event == "quit":
+            return False
+        if event == "stop":
+            self.stop_search.set()
+        else:
+            pending.append(event)
+        return True
 
     def _read_commands(self) -> None:
         # A blocking buffered stdin read can hold its lock at interpreter exit.
