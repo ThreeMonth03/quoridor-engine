@@ -69,3 +69,35 @@ Run the differential checks with the same environment variable exported.
 ```sh
 python3 -m pytest tests/external/test_gorisanson.py
 ```
+
+## Claustrophobia QTP adapter
+
+Download the TorchScript `champion.pt` to a directory outside this checkout.
+Use the weights from the [Claustrophobia v1.3.1 release][release].
+The 20-plane format follows the definition in `src/encode.rs` from
+[Plaaasma/Claustrophobia][claustrophobia] (MIT).
+The adapter uses this project's search and supports 9x9 games with two
+players.
+
+```sh
+export QUORIDOR_CLAUSTROPHOBIA_WEIGHTS="$HOME/.cache/quoridor-engine/external/claustrophobia/champion.pt"
+python -m contrib.external.claustrophobia_qtp
+```
+
+The adapter accepts only the archive with SHA-256
+`821bd10f2736fc433c82de4dfc090ab95fc81b524f04fa09e68c4a26e30b496c`.
+It checks the digest before loading, since TorchScript archives can run
+code. Use `--device cuda` to enable half-precision GPU inference.
+
+The encoder tests run without the archive. Export the weight path to run
+the policy and QTP tests too.
+
+```sh
+python -m pytest tests/external/test_claustrophobia*.py
+```
+
+See [the arena guide](../../docs/ARENA.md#compare-with-claustrophobia) for
+checkpoint matches.
+
+[claustrophobia]: https://github.com/Plaaasma/Claustrophobia/tree/v1.3.1
+[release]: https://github.com/Plaaasma/Claustrophobia/releases/tag/v1.3.1
