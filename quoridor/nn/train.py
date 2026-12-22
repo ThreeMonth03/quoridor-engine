@@ -5,17 +5,20 @@ import csv
 import fcntl
 import os
 from contextlib import contextmanager
+from copy import copy, deepcopy
 from dataclasses import asdict, replace
-from itertools import islice
+from itertools import chain, islice
 from pathlib import Path
 
 import numpy as np
 import torch
+from torch import Tensor
 
 from quoridor.nn.config import (
     ModelConfig,
     RunConfig,
     SelfPlayConfig,
+    TrainingConfig,
     load_config,
 )
 from quoridor.nn.inference import (
@@ -24,6 +27,7 @@ from quoridor.nn.inference import (
     resolve_device,
 )
 from quoridor.nn.model import (
+    Losses,
     Network,
     moves_left_loss,
     opponent_policy_loss,
@@ -57,6 +61,7 @@ CSV_FIELDS = (
     "draw_rate",
 )
 SIZE_FIELDS = ("games", "average_game_length", "positions_per_second")
+RESULT_LOSS_FIELD = "value_result_loss"
 
 
 def _size_fields(size: int) -> tuple[str, ...]:
@@ -102,6 +107,41 @@ def _write_history(
     temporary.replace(path)
 
 
+def _initialize_model(model: Network, weights: dict) -> None:
+    state = copy(weights)
+    for name, module in model.named_modules():
+        if name.endswith(".global_pool"):
+            pooling = {
+                f"{name}.{key}": value
+                for key, value in module.state_dict().items()
+            }
+            if pooling.keys().isdisjoint(state):
+                state.update(pooling)
+    # Batch norm can fill in a missing counter when loading old state dicts.
+    missing = model.state_dict().keys() - state.keys()
+    if missing:
+        names = ", ".join(f'"{name}"' for name in sorted(missing))
+        raise ValueError(
+            "--init model does not match: "
+            f"Missing key(s) in state_dict: {names}."
+        )
+    try:
+        model.load_state_dict(state)
+    except RuntimeError as error:
+        raise ValueError(f"--init model does not match: {error}") from error
+
+
+@torch.no_grad()
+def _update_average(average: Network, model: Network, decay: float) -> None:
+    target = chain(average.parameters(), average.buffers())
+    source = chain(model.parameters(), model.buffers())
+    for mean, current in zip(target, source, strict=True):
+        if mean.is_floating_point():
+            mean.lerp_(current, 1 - decay)
+        else:
+            mean.copy_(current)
+
+
 class Trainer:
     """Manage model updates, replay, and committed generation boundaries."""
 
@@ -135,16 +175,16 @@ class Trainer:
         if self.use_amp:
             self.model.to(memory_format=torch.channels_last)
         if initial_model is not None:
-            try:
-                self.model.load_state_dict(initial_model)
-            except RuntimeError as error:
-                raise ValueError(
-                    f"--init model does not match: {error}"
-                ) from error
+            _initialize_model(self.model, initial_model)
         settings = config.training
+        self.average = (
+            deepcopy(self.model).eval().requires_grad_(False)
+            if settings.ema_decay
+            else None
+        )
         self.optimizer = torch.optim.AdamW(
             self.model.parameters(),
-            lr=settings.learning_rate,
+            lr=settings.rate_at_step(1),
             weight_decay=settings.weight_decay,
         )
         self.scaler = torch.amp.GradScaler("cuda", enabled=self.use_amp)
@@ -155,11 +195,15 @@ class Trainer:
             self._restore(checkpoint)
             cursor = checkpoint["replay_cursor"]
         self.metrics = directory / "metrics.csv"
+        self.loss_fields = LOSS_FIELDS
         self.metric_fields = CSV_FIELDS + tuple(
             name
             for size in config.self_play.board_sizes
             for name in _size_fields(size)
         )
+        if settings.value_mix:
+            self.loss_fields += (RESULT_LOSS_FIELD,)
+            self.metric_fields += (RESULT_LOSS_FIELD,)
         self.history = _read_history(self.metrics, self.generation)
         self.replay = ReplayBuffer(
             directory / "replay",
@@ -176,6 +220,7 @@ class Trainer:
             raise ValueError("unsupported training checkpoint version")
         identity = dict(checkpoint["config"])
         identity["model"] = asdict(ModelConfig(**identity["model"]))
+        identity["training"] = asdict(TrainingConfig(**identity["training"]))
         identity["self_play"] = {
             "root": SelfPlayConfig.root,
             "gumbel_actions": SelfPlayConfig.gumbel_actions,
@@ -185,7 +230,13 @@ class Trainer:
         identity.setdefault("inference", self.identity["inference"])
         if identity != self.identity:
             raise ValueError("run settings differ from the checkpoint")
-        self.model.load_state_dict(checkpoint["model"])
+        if self.average is None:
+            self.model.load_state_dict(checkpoint["model"])
+        else:
+            if "optimizer_model" not in checkpoint:
+                raise ValueError("EMA checkpoint is missing optimizer_model")
+            self.model.load_state_dict(checkpoint["optimizer_model"])
+            self.average.load_state_dict(checkpoint["model"])
         self.optimizer.load_state_dict(checkpoint["optimizer"])
         self.scaler.load_state_dict(checkpoint["scaler"])
         self.generation = checkpoint["generation"]
@@ -196,11 +247,15 @@ class Trainer:
         if self.use_amp:
             torch.cuda.set_rng_state(checkpoint["cuda_rng"], self.device)
 
+    @property
+    def _playing_model(self) -> Network:
+        return self.model if self.average is None else self.average
+
     def _save(self) -> None:
         checkpoint = {
             "version": CHECKPOINT_VERSION,
             "config": self.identity,
-            "model": self.model.state_dict(),
+            "model": self._playing_model.state_dict(),
             "optimizer": self.optimizer.state_dict(),
             "scaler": self.scaler.state_dict(),
             "generation": self.generation,
@@ -213,6 +268,8 @@ class Trainer:
                 torch.cuda.get_rng_state(self.device) if self.use_amp else None
             ),
         }
+        if self.average is not None:
+            checkpoint["optimizer_model"] = self.model.state_dict()
         path = self.directory / f"ckpt-{self.generation:04d}.pt"
         temporary = path.with_suffix(".tmp")
         torch.save(checkpoint, temporary)
@@ -220,7 +277,6 @@ class Trainer:
 
     def _train(self, new_samples: int) -> dict[str, float]:
         settings = self.config.training
-        model = self.config.model
         batch_size = settings.batch_size
         self.training_credit += new_samples * settings.train_to_sample
         steps = int(self.training_credit // batch_size)
@@ -228,64 +284,96 @@ class Trainer:
         if not steps:
             return {}
         self.model.train()
-        totals = torch.zeros(len(LOSS_FIELDS), device=self.device)
+        totals = torch.zeros(len(self.loss_fields), device=self.device)
         for _ in range(steps):
             batch = self.replay.sample(batch_size, self.rng)
             self.optimizer.zero_grad(set_to_none=True)
-            features = feature_tensor(batch["features"], self.device)
-            with torch.autocast(
-                self.device.type, dtype=torch.float16, enabled=self.use_amp
-            ):
-                policy, value, opponent, moves_left = self.model(
-                    features, auxiliary=True
-                )
-            losses = training_loss(
-                policy,
-                value,
-                torch.from_numpy(batch["legal_mask"]).to(self.device),
-                torch.from_numpy(batch["policy"]).to(self.device),
-                torch.from_numpy(batch["value_category"]).to(self.device),
+            total, losses = self._batch_losses(batch)
+            self._optimizer_step(total)
+            metrics = (
+                total.detach(),
+                losses.policy.detach(),
+                losses.value.detach(),
+                losses.policy_entropy,
+                losses.value_accuracy,
             )
-            total = losses.total
-            if opponent is not None:
-                reply_loss = opponent_policy_loss(
-                    opponent,
-                    torch.from_numpy(batch["opponent_legal_mask"]).to(
-                        self.device
-                    ),
-                    torch.from_numpy(batch["opponent_policy"]).to(self.device),
-                )
-                total = total + model.aux_opponent_policy_weight * reply_loss
-            if moves_left is not None:
-                plies_loss = moves_left_loss(
-                    moves_left,
-                    torch.from_numpy(batch["moves_left"]).to(self.device),
-                )
-                total = total + model.aux_moves_left_weight * plies_loss
-            self.scaler.scale(total).backward()
-            self.scaler.step(self.optimizer)
-            self.scaler.update()
-            totals += torch.stack(
-                (
-                    total.detach(),
-                    losses.policy.detach(),
-                    losses.value.detach(),
-                    losses.policy_entropy,
-                    losses.value_accuracy,
-                )
+            if settings.value_mix:
+                metrics += (losses.value_result,)
+            totals += torch.stack(metrics)
+        return dict(
+            zip(self.loss_fields, (totals / steps).tolist(), strict=True)
+        )
+
+    def _batch_losses(
+        self, batch: dict[str, np.ndarray]
+    ) -> tuple[Tensor, Losses]:
+        model = self.config.model
+        value_mix = self.config.training.value_mix
+        root_value = batch["root_value"]
+        features = feature_tensor(batch["features"], self.device)
+        with torch.autocast(
+            self.device.type, dtype=torch.float16, enabled=self.use_amp
+        ):
+            policy, value, opponent, moves_left = self.model(
+                features, auxiliary=True
             )
-        self.step += steps
-        return dict(zip(LOSS_FIELDS, (totals / steps).tolist(), strict=True))
+        losses = training_loss(
+            policy,
+            value,
+            torch.from_numpy(batch["legal_mask"]).to(self.device),
+            torch.from_numpy(batch["policy"]).to(self.device),
+            torch.from_numpy(batch["value_category"]).to(self.device),
+            root_value=(
+                torch.from_numpy(root_value).to(self.device)
+                if value_mix and root_value.any()
+                else None
+            ),
+            value_mix=value_mix,
+        )
+        total = losses.total
+        if opponent is not None:
+            reply_loss = opponent_policy_loss(
+                opponent,
+                torch.from_numpy(batch["opponent_legal_mask"]).to(self.device),
+                torch.from_numpy(batch["opponent_policy"]).to(self.device),
+            )
+            total = total + model.aux_opponent_policy_weight * reply_loss
+        if moves_left is not None:
+            plies_loss = moves_left_loss(
+                moves_left,
+                torch.from_numpy(batch["moves_left"]).to(self.device),
+            )
+            total = total + model.aux_moves_left_weight * plies_loss
+        return total, losses
+
+    def _optimizer_step(self, loss: Tensor) -> None:
+        settings = self.config.training
+        self.scaler.scale(loss).backward()
+        if settings.gradient_clip:
+            self.scaler.unscale_(self.optimizer)
+            torch.nn.utils.clip_grad_norm_(
+                self.model.parameters(), settings.gradient_clip
+            )
+        if settings.learning_rate_schedule == "cosine":
+            rate = settings.rate_at_step(self.step + 1)
+            for group in self.optimizer.param_groups:
+                group["lr"] = rate
+        self.scaler.step(self.optimizer)
+        self.scaler.update()
+        if self.average is not None:
+            decay = min(settings.ema_decay, (1 + self.step) / (10 + self.step))
+            _update_average(self.average, self.model, decay)
+        self.step += 1
 
     def generation_step(self) -> dict:
         """Generate games, update the model, and commit the results."""
         settings = self.config.self_play
         if self.evaluator is None:
             self.evaluator = Evaluator(
-                self.model, self.device, self.config.inference
+                self._playing_model, self.device, self.config.inference
             )
         else:
-            self.evaluator.refresh(self.model)
+            self.evaluator.refresh(self._playing_model)
         result = self_play(settings, self.evaluator, self.rng)
         self.replay.append(result.samples)
         count = len(result.samples)

@@ -45,15 +45,18 @@ python -m quoridor.nn.train --config quoridor/nn/configs/tiny.toml \
 checks the remaining run settings against the checkpoint. Checkpoints
 record which auxiliary heads are enabled and their loss weights. Older
 checkpoints without these settings load with both heads disabled.
+Older checkpoints also use the default training options and pooling
+interval.
 Checkpoints written before the `[inference]` table was introduced use the
 current run's inference settings on their first resume.
 
-Use `--init` to start in a new directory with the model weights from a
-checkpoint. Match the source model's `blocks`, `channels` and auxiliary
-head switches. The destination
-can use different board sizes, training settings and seed. It starts at
-generation zero with an empty replay buffer and fresh optimizer, AMP scaler
-and RNG state. Choose either `--init` or `--resume`.
+Use `--init` to start in a new directory with the playing weights from
+a checkpoint. Match the source model's `blocks`, `channels` and auxiliary
+head switches. The destination can add pooling branches. Each new branch
+starts at zero, so the network starts with the source predictions.
+The new run can use different board sizes, training settings and seed.
+It starts at generation zero with an empty replay buffer and fresh
+optimizer, AMP scaler and RNG state. Choose either `--init` or `--resume`.
 
 ```sh
 python -m quoridor.nn.train --config quoridor/nn/configs/9x9.toml \
@@ -198,6 +201,39 @@ network 167-33 in 200 games with paired openings at 200 ms per move for
 both (+282 +/- 65 Elo). With so few visits, visit counts are a poor policy
 target, while the completed-Q target still improves on the prior.
 
+## Compare training settings
+
+Use the same fixed replay data to compare one setting at a time against
+the defaults. Keep the data split, seed, and update budget fixed.
+
+| Setting | Effect | Default |
+| --- | --- | --- |
+| `training.learning_rate_schedule` | Set to `"cosine"` for linear warm-up followed by cosine decay. | `"constant"` |
+| `training.warmup_steps` | Number of updates in the warm-up. Zero starts at the peak rate. | `0` |
+| `training.decay_steps` | Absolute update step at which the rate reaches its floor. | `0` (constant schedule) |
+| `training.final_learning_rate` | Rate used from the end of cosine decay onward. | `0.0` |
+| `training.ema_decay` | Decay for the exponential moving average of weights and floating-point batch norm buffers. | `0.0` (off) |
+| `training.value_mix` | Share of the root search probabilities in the value target. | `0.0` (off) |
+| `training.gradient_clip` | Maximum total L2 norm of the unscaled gradients. | `0.0` (off) |
+| `model.global_pooling` | Interval between residual blocks that add a learned bias from global mean and max features. For example, `2` adds pooling to blocks 2, 4, and 6. | `0` (off) |
+
+In a cosine schedule, the rate reaches `learning_rate` at the last
+warm-up step, or at step one if warm-up is disabled. Set `decay_steps`
+above both one and `warmup_steps`, and set the final rate at or below
+`learning_rate`. The schedule follows the saved step count across
+generations and resumes.
+
+Set `ema_decay` below one. Early updates use a lower decay that rises
+with the step count. Self-play, evaluation, and the engine use the
+averaged weights in the checkpoint's `model` entry. The trainer resumes
+updates from `optimizer_model`.
+
+Set `value_mix` between zero and one. Each replay row can store five
+`root_value` probabilities in outcome category order. Four-player
+reflection swaps relative seats 1 and 3 in those probabilities. Rows
+without search probabilities use the final result alone, including
+rows from older shards.
+
 ## Compare auxiliary heads on 5x5
 
 `ab-5x5-aux-base.toml`, `ab-5x5-aux-opp.toml` and `ab-5x5-aux-mlh.toml`
@@ -236,7 +272,9 @@ learning check. `loss` is the mean total training loss over the steps in
 that generation, including any enabled weighted auxiliary losses. The CSV
 also reports policy and value cross-entropy,
 policy entropy, value accuracy, full-search positions and completed games
-per second, and the number of evaluated leaves per second. Average game
+per second, and the number of evaluated leaves per second. With value
+mixing, `value_loss` uses the mixed target. `value_result_loss` and
+`value_accuracy` use the final result. Average game
 length counts all plies in completed games. Draw rate is the fraction of
 completed games that ended in a draw. Both include fast-search moves and
 games that contribute no training samples. For each configured size, the
