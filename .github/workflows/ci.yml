@@ -41,6 +41,27 @@ jobs:
           QUORIDOR_STRICT_SKIPS: "1"
         run: make build gtest pytest jstest QUORIDOR_BUILD_PYTHON=ON
 
+  coverage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out source
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - name: Install CI tools
+        run: python -m pip install -r contrib/ci/requirements.txt
+      - name: Measure coverage and check changed lines
+        env:
+          COVERAGE_BASE: ${{ github.event.pull_request.base.sha }}
+        run: make -j6 coverage
+
   sanitizer:
     runs-on: ubuntu-24.04
     timeout-minutes: 10

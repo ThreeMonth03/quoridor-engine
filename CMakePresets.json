@@ -33,6 +33,14 @@
       }
     },
     {
+      "name": "coverage",
+      "inherits": "debug",
+      "cacheVariables": {
+        "CMAKE_CXX_FLAGS": "--coverage -fprofile-update=atomic",
+        "QUORIDOR_BUILD_PYTHON": true
+      }
+    },
+    {
       "name": "tsan",
       "inherits": "debug",
       "cacheVariables": {
@@ -45,6 +53,7 @@
     { "name": "release", "configurePreset": "release" },
     { "name": "debug", "configurePreset": "debug" },
     { "name": "asan", "configurePreset": "asan" },
+    { "name": "coverage", "configurePreset": "coverage" },
     { "name": "tsan", "configurePreset": "tsan" }
   ]
 }

@@ -78,3 +78,57 @@ tsan:
 
 perft: build
 	./build/release/bin/quoridor_perft --size 9 --players 2 --walls 10 --depth 3
+
+GCOV ?= $(shell command -v gcov-$$($(CXX) -dumpversion) || echo gcov)
+COVERAGE_DIR := build/coverage
+COVERAGE_BASE ?=
+
+.PHONY: coverage coverage-report
+
+coverage:
+	$(CMAKE) --preset coverage $(GTEST_OVERRIDE) \
+		-DPython_EXECUTABLE="$(shell $(PYTHON) -c 'import sys; print(sys.executable)')"
+	+$(CMAKE) --build --preset coverage
+	find $(COVERAGE_DIR) -name '*.gcda' -delete
+	$(CTEST) --test-dir $(COVERAGE_DIR) --output-on-failure
+	# Import the instrumented extension alongside links to the Python sources.
+	find "$(CURDIR)/quoridor" -mindepth 1 -maxdepth 1 \
+		\( -name '*.py' -o -name '*.pyi' -o -type d ! -name '__pycache__' \) \
+		-exec ln -sfn -t $(COVERAGE_DIR)/quoridor {} +
+	$(PYTHON) -m coverage erase --data-file=$(COVERAGE_DIR)/.coverage
+	PYTHONSAFEPATH=1 PYTHONPATH="$(CURDIR)/$(COVERAGE_DIR):$(CURDIR)" \
+		PYTEST_ADDOPTS=--import-mode=importlib \
+		COVERAGE_FILE="$(CURDIR)/$(COVERAGE_DIR)/.coverage" \
+		QUORIDOR_ENGINE="$(COVERAGE_DIR)/bin/quoridor_engine" \
+		QUORIDOR_STRICT_SKIPS=1 CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=2 \
+		$(PYTHON) -m coverage run -m pytest -q
+	$(PYTHON) -m coverage combine --data-file=$(COVERAGE_DIR)/.coverage
+	+$(MAKE) coverage-report
+
+coverage-report:
+	$(PYTHON) -m coverage report --data-file=$(COVERAGE_DIR)/.coverage \
+		--format=markdown > $(COVERAGE_DIR)/python.md
+	$(PYTHON) -m coverage lcov --data-file=$(COVERAGE_DIR)/.coverage \
+		-o $(COVERAGE_DIR)/python.lcov
+	gcovr --root . --filter 'cpp/' --object-directory $(COVERAGE_DIR) \
+		--gcov-executable "$(GCOV)" --markdown-title 'C++ coverage' \
+		--markdown-summary $(COVERAGE_DIR)/cpp.md \
+		--lcov $(COVERAGE_DIR)/cpp.lcov $(COVERAGE_DIR)/CMakeFiles/*/cpp
+	@set -e; status=0; \
+	for language in python cpp; do \
+		if [ "$$language" = python ]; then printf '# Python coverage\n\n'; fi; \
+		cat "$(COVERAGE_DIR)/$$language.md"; \
+		if [ -n "$(COVERAGE_BASE)" ]; then \
+			printf '\n## Changed lines\n\n```\n'; \
+			diff-cover "$(COVERAGE_DIR)/$$language.lcov" \
+				--compare-branch "$(COVERAGE_BASE)" --fail-under 80 \
+				2>&1 || status=1; \
+			printf '```\n'; \
+		fi; \
+		printf '\n'; \
+	done > $(COVERAGE_DIR)/summary.md; \
+	cat $(COVERAGE_DIR)/summary.md; \
+	if [ -n "$$GITHUB_STEP_SUMMARY" ]; then \
+		cat $(COVERAGE_DIR)/summary.md >> "$$GITHUB_STEP_SUMMARY"; \
+	fi; \
+	exit "$$status"

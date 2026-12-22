@@ -46,3 +46,11 @@ quote-style = "double"
 indent-style = "space"
 skip-magic-trailing-comma = false
 line-ending = "lf"
+
+[tool.coverage.run]
+source = ["quoridor", "contrib"]
+patch = ["subprocess"]
+parallel = true
+
+[tool.coverage.report]
+include_namespace_packages = true

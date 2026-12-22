@@ -133,3 +133,7 @@ separately. For each batch, explain its purpose and report the checks run.
 Run affected tests first during development. Run `make test` and `make lint`
 before merging. Run a sanitizer build for changes to the rules core. Tests
 should catch meaningful errors and protect behavior, contracts, or evidence.
+
+Run `make coverage COVERAGE_BASE=origin/main` to measure coverage. On a PR,
+at least 80% of changed coverable lines must run in each language. Total
+coverage is reported without a minimum.
