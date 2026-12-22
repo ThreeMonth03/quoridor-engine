@@ -21,6 +21,7 @@ DEFAULT_SIMULATIONS = 800
 MAX_BATCH_SIZE = 64
 BATCH_BUCKETS = (1, 2, 4, 8, 16, 32, MAX_BATCH_SIZE)
 MAX_INT = 2**31 - 1
+MAX_MULTIPV = 5
 PLAYERS = ("search", "greedy", "random")
 GAME_BOUNDS = {
     "size": (3, 9),
@@ -104,16 +105,33 @@ def _emit(line: str) -> None:
 
 
 def _report(info: _core._SearchProgress, seat: int, players: int) -> None:
-    value = float(info["value"][seat])
+    lines = info.get("lines")
+    if lines is None:
+        _report_line(info, info["pv"], float(info["value"][seat]), players)
+        return
+    for rank, line in enumerate(lines, 1):
+        values = line["value"]
+        value = None if values is None else float(values[seat])
+        _report_line(info, line["pv"], value, players, rank)
+
+
+def _report_line(
+    info: _core._SearchProgress,
+    pv: list[str],
+    value: float | None,
+    players: int,
+    rank: int | None = None,
+) -> None:
+    line = f"info depth {info['depth']}"
+    if rank is not None:
+        line += f" multipv {rank}"
     # Four-player values are outcome shares, so even chances are worth 1/4.
-    neutral = 0.25 if players == 4 else 0.0
-    score = round(100 * (value - neutral))
-    line = (
-        f"info depth {info['depth']} score cp {score} nodes {info['visits']}"
-        f" time {info['time_ms']}"
-    )
-    if info["pv"]:
-        line += " pv " + " ".join(info["pv"])
+    if value is not None:
+        neutral = 0.25 if players == 4 else 0.0
+        line += f" score cp {round(100 * (value - neutral))}"
+    line += f" nodes {info['visits']} time {info['time_ms']}"
+    if pv:
+        line += " pv " + " ".join(pv)
     _emit(line)
 
 
@@ -132,6 +150,7 @@ class _Session:
         self.player = "search"
         self.rng = random.Random(0)
         self.simulations = DEFAULT_SIMULATIONS
+        self.multipv = 1
         self.ready = Condition()
         self.commands: deque[tuple[str, _SearchRequest | None]] = deque()
         self.searches: deque[_SearchRequest] = deque()
@@ -245,6 +264,9 @@ class _Session:
             f"option name simulations type spin default {DEFAULT_SIMULATIONS}"
             f" min 1 max {MAX_INT - 1}"
         )
+        _emit(
+            f"option name multipv type spin default 1 min 1 max {MAX_MULTIPV}"
+        )
 
     def _newgame(self, args: list[str]) -> None:
         config = _parameters(args, GAME_BOUNDS)
@@ -267,6 +289,8 @@ class _Session:
             self.rng.seed(_number(name, value, 0, MAX_INT))
         elif name == "simulations":
             self.simulations = _number(name, value, *SEARCH_BOUNDS["nodes"])
+        elif name == "multipv":
+            self.multipv = _number(name, value, 1, MAX_MULTIPV)
         else:
             raise ValueError(f"unknown option {name}")
 
@@ -367,6 +391,7 @@ class _Session:
                 virtual_loss=0.3,
                 collision_limit=8,
                 batch_visit_divisor=32,
+                lines=self.multipv if self.multipv > 1 else 0,
             )
         except RuntimeError as error:
             print(error, file=sys.stderr, flush=True)

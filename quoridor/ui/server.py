@@ -19,8 +19,10 @@ can_undo, and error (or null). Failed requests return an error message.
 The analysis list holds completed positions in ply order (ply 0 is the
 initial position). Entries contain ply, seat, depth, score_type, score,
 action (bestmove), pv, and win_probability (an array in seat order, or
-null if unscored). The terminal position has null search fields, an empty
-pv, and known win probabilities. analysis_pending signals unfinished
+null if unscored). The candidates list holds up to three entries with
+action, pv, and win_probability. The terminal position has null search
+fields, empty pv and candidates lists, and known win probabilities.
+analysis_pending signals unfinished
 positions, and analysis_error is null unless the analyzer failed.
 """
 

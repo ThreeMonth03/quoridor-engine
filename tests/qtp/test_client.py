@@ -50,6 +50,27 @@ def test_stop_from_another_thread():
         assert result == ["e2"]
 
 
+def test_ranked_search_routes_alternates_away_from_the_best_line():
+    with Engine([*_STUB, "ranked"]) as engine:
+        latest = []
+        assert engine.go(on_info=latest.append) == "e2"
+        assert [(info.depth, info.multipv) for info in latest] == [
+            (1, 1),
+            (2, 1),
+        ]
+        alternate = []
+        assert engine.go(on_variation=alternate.append) == "e2"
+        assert alternate[-1] == Info(2, "cp", -10, pv=("d1", "e8"), multipv=2)
+
+
+def test_rank_zero_is_invalid():
+    with (
+        Engine([*_STUB, "bad_rank"]) as engine,
+        pytest.raises(QtpError, match="Invalid search info"),
+    ):
+        engine.go()
+
+
 def test_timeout_and_forced_shutdown():
     with Engine([*_STUB, "hang"], timeout=0.5) as engine:
         with pytest.raises(QtpError, match="Timed out waiting for 'go'"):

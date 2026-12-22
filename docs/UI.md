@@ -26,13 +26,31 @@ python -m quoridor.ui --engine "python -m quoridor.reference.engine" --port 8000
 A separate QTP process uses the `search` player to analyse positions.
 Use `--analysis-time-ms` to set its time per position (default 500 ms,
 0 disables analysis), and `--analysis-threads` to set its search threads
-(default 2). The analyser uses a 64 MB hash when supported. Its best move
-is about as strong as an engine seat given the same time, so a shorter
-analysis time gives a weaker hint. Engine seats
-keep their own options and have priority. The analyser works through
-missed positions when those seats are idle, including after the game ends.
+(default 2). The analyser uses a 64 MB hash and asks for three lines when
+the engine supports those options. Engine seats use one line and have
+priority. The analyser works through missed positions when those seats
+are idle, including after the game ends.
 Engines that omit QTP scores can still supply hints. The Python reference
 engine is one example.
+
+With **Best move** enabled, **Recommended moves** lists up to three moves
+on a human turn. Hover, focus, or tap a row to outline its move and expected
+reply. In review, a played move in the list is compared with the first
+recommendation in percentage points. Engines that lack the option provide
+one move. To use a checkpoint for analysis, pass the network QTP command
+to `--engine`.
+
+### Strength at 500 ms
+
+Three lines scored 104 wins and 96 losses against one line in the
+alpha-beta arena (+14 Elo, 95% CI -34 to +62). The interval includes
+zero. All 200 games ended at the goal.
+
+To repeat the match, use the same engine binary for both sides. Set
+`multipv` to 1 and 3, `threads` to 2, `hash` to 64 MB, and `movetime` to
+500 ms. Use 100 seat-swapped opening pairs on 9x9 with 10 walls per
+player, a 160-ply cap, four opening plies, seed 73, and three concurrent
+games. See the [arena configuration](ARENA.md).
 
 ## Play against a checkpoint
 
@@ -128,19 +146,22 @@ is the position after the first `n` actions in `record`.
 | `action` | Recommended action in QTP notation |
 | `pv` | Search line starting with the recommendation, or just that recommendation when there is no matching line |
 | `win_probability` | Array of win probabilities in seat order, or `null` when the score is unavailable |
+| `candidates` | Up to three moves in engine rank order, each with `action`, `pv`, and `win_probability` |
 
 At the terminal ply the seat, depth, score fields, and action are `null`.
-The PV is empty. The winner gets probability 1 and other seats get 0;
-a draw gives every seat 0. The snapshot's `analysis_pending` is true
-while there are positions left to analyse. `analysis_error` gives an
-analyser failure or `null`. Disabling analysis yields an empty list
-and clears the pending flag.
+The PV and candidate list are empty. The winner gets probability 1 and
+other seats get 0. A draw gives every seat 0. The snapshot's
+`analysis_pending` is true while there are positions left to analyse.
+`analysis_error` gives an analyser failure or `null`. Disabling analysis
+yields an empty list and clears the pending flag.
 
 ## Calibration
 
 For the seat to move, the model uses
 `P(win) = 1 / (1 + exp(-(intercept + slope * score / 100)))` for a QTP
-`cp` score. QTP mate wins and losses give that seat 1 and 0 respectively.
+`cp` score from alpha-beta search. With the network engine the analyser
+uses the mover's outcome share from the branch value. QTP mate wins and
+losses give that seat 1 and 0 respectively.
 The remaining probability is divided equally among opponents because QTP
 supplies a single score from the seat-to-move perspective. A four-player
 mate loss gives equal probability to the three opponents.

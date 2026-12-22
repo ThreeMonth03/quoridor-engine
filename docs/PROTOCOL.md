@@ -42,6 +42,7 @@ Handshake. The engine prints its identity and options, then `ok`.
 < id version 0.1.0
 < option name player type combo default search var search var greedy var random
 < option name threads type spin default 1 min 1 max 64
+< option name multipv type spin default 1 min 1 max 5
 < ok
 ```
 
@@ -73,6 +74,9 @@ Sets an engine option announced by `qtp`. Engines MUST support:
 | `seed` | spin | Seed for every random choice; the same seed and commands give the same moves |
 
 An engine MAY add options such as `threads` or `hash`.
+An engine that supports ranked search announces the `multipv` spin option.
+Its default is 1. Check the announced maximum before asking for more
+lines. The alpha-beta and network engines support up to five.
 
 ### `position [action ...]`
 
@@ -135,7 +139,7 @@ An `info` line has the fields below, each optional except `depth`, in this
 order, with `pv` last:
 
 ```text
-info depth <n> score <cp <n> | win <n> | loss <n>> nodes <n> nps <n> time <ms> pv <action> ...
+info depth <n> multipv <k> score <cp <n> | win <n> | loss <n>> nodes <n> nps <n> time <ms> pv <action> ...
 ```
 
 - `score cp <n>`: evaluation for the seat to move in hundredths of a step
@@ -143,10 +147,41 @@ info depth <n> score <cp <n> | win <n> | loss <n>> nodes <n> nps <n> time <ms> p
 - `score win <n>` / `score loss <n>`: a forced win or loss for the seat to
   move in `n` plies.
 
+When `multipv` is 1, the engine omits the `multipv` field. For higher
+settings, each update is a group numbered from 1 in rank order. Lines in a
+group have the same depth and distinct first moves. Rank 1 starts a new
+group, even if the depth is repeated. The last published rank 1 starts
+with the move returned by `bestmove`. The engine may report fewer lines
+than requested, or none if the search stops before the first update.
+
+The alpha-beta engine reports a group after all its lines finish at that
+depth. The number of legal moves caps the group size. If a limit or
+`stop` interrupts an iteration, the previous group still applies.
+The network engine reports groups between batches and at the end. The
+first line is the most visited root move and the others are the next most
+visited, ordered by score. Each score is the mean value of that branch.
+A confident policy can leave the alternatives almost unvisited, so each
+of the `multipv` moves with the highest priors gets at least a sixteenth
+of the visits. Alternatives need at least four visits to be reported.
+The first move has no score when it has no samples. A solved pawn race
+reports one move with its exact outcome. In both modes, network `cp` is
+100 times the difference between win and loss probability for two seats.
+For four seats, it is 100 times the mover's outcome share minus 25.
+
 ```text
 > go movetime=500
 < info depth 1 score cp 0 nodes 131 time 1 pv e2
 < info depth 4 score cp 100 nodes 52013 nps 410000 time 127 pv e2 e8 e3 e7
+< bestmove e2
+```
+
+```text
+> setoption multipv=3
+< ok
+> go depth=1
+< info depth 1 multipv 1 score cp 88 nodes 393 time 0 pv e2
+< info depth 1 multipv 2 score cp -12 nodes 393 time 0 pv d1
+< info depth 1 multipv 3 score cp -12 nodes 393 time 0 pv f1
 < bestmove e2
 ```
 

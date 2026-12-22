@@ -5,7 +5,9 @@
 #include <bit>
 #include <cassert>
 #include <cmath>
+#include <functional>
 #include <limits>
+#include <numeric>
 #include <stdexcept>
 #include <utility>
 
@@ -16,6 +18,9 @@ namespace
 
 constexpr double ROOT_NOISE_CONCENTRATION = 10.0;
 constexpr float ROOT_NOISE_FRACTION = 0.25F;
+constexpr int MIN_VARIATION_VISITS = 4;
+// Each of the likeliest root moves gets at least this fraction of a multi-line search.
+constexpr int LINE_VISIT_DIVISOR = 16;
 
 seat_values_type outcome_value(const GameState & state, int winner)
 {
@@ -102,6 +107,7 @@ void Tree::reset(const GameState & state, std::mt19937_64 * noise_rng)
     m_nodes.clear();
     m_nodes.emplace_back();
     m_edges.clear();
+    m_wide_edges.clear();
     m_noise_rng = noise_rng;
     m_gumbel.reset();
     m_root_evaluation = state.is_terminal() ? outcome_value(state, state.winner()) : seat_values_type{};
@@ -153,8 +159,41 @@ void Tree::open_edges(int node, const GameState & state)
     }
 }
 
+void Tree::widen_root(int count)
+{
+    const auto children = edges(0);
+    m_wide_edges.resize(children.size());
+    std::iota(m_wide_edges.begin(), m_wide_edges.end(), 0);
+    std::ranges::stable_sort(m_wide_edges, std::greater{}, [&](int index)
+                             { return children[index].prior; });
+    m_wide_edges.resize(std::min<std::size_t>(count, m_wide_edges.size()));
+}
+
+int Tree::select_wide_edge(bool allow_collisions) const
+{
+    const int quota = (visits() + pending_visits()) / LINE_VISIT_DIVISOR;
+    const auto children = edges(0);
+    const auto lacks_visits = [&](int index)
+    {
+        const int child = children[index].child;
+        if (child == -1)
+        {
+            return quota > 0;
+        }
+        const auto & entry = m_nodes[child];
+        const bool selectable = !entry.blocked && (!entry.waiting || allow_collisions);
+        return selectable && entry.visits + entry.pending < quota;
+    };
+    const auto found = std::ranges::find_if(m_wide_edges, lacks_visits);
+    return found == m_wide_edges.end() ? -1 : *found;
+}
+
 int Tree::select_edge(int node, int player, bool allow_collisions) const
 {
+    if (const int wide = node == 0 ? select_wide_edge(allow_collisions) : -1; wide != -1)
+    {
+        return wide;
+    }
     const auto & entry = m_nodes[node];
     const float parent_value = entry.visits == 0 ? m_root_evaluation[player] : entry.value_sum[player] / static_cast<float>(entry.visits);
     const double fpu = static_cast<double>(parent_value) - m_config.fpu_reduction;
@@ -536,8 +575,13 @@ int Tree::most_visited(int node) const
 {
     const auto children = edges(node);
     const auto best = std::ranges::max_element(children, [this](const Edge & first, const Edge & second)
-                                               { return visits(first) == visits(second) ? first.prior < second.prior : visits(first) < visits(second); });
+                                               { return preferred_edge(second, first); });
     return best == children.end() ? -1 : static_cast<int>(best - children.begin());
+}
+
+bool Tree::preferred_edge(const Edge & first, const Edge & second) const
+{
+    return visits(first) == visits(second) ? first.prior > second.prior : visits(first) > visits(second);
 }
 
 Action Tree::best_action() const
@@ -577,11 +621,16 @@ void Tree::write_policy(std::span<float> policy) const
 
 std::vector<Action> Tree::principal_variation() const
 {
+    return principal_variation(m_gumbel && m_gumbel->count != 0 ? best_gumbel_edge(*m_gumbel) : most_visited(0));
+}
+
+std::vector<Action> Tree::principal_variation(int root_edge) const
+{
     std::vector<Action> pv;
     GameState state = m_state;
     for (int node = 0; node != -1;)
     {
-        const int best = node == 0 && m_gumbel && m_gumbel->count != 0 ? best_gumbel_edge(*m_gumbel) : most_visited(node);
+        const int best = node == 0 ? root_edge : most_visited(node);
         if (best == -1)
         {
             break;
@@ -597,6 +646,42 @@ std::vector<Action> Tree::principal_variation() const
         node = edge.child;
     }
     return pv;
+}
+
+std::vector<SearchLine> Tree::ranked_lines(int count) const
+{
+    const auto children = edges(0);
+    std::vector<int> order(children.size());
+    std::iota(order.begin(), order.end(), 0);
+    std::ranges::stable_sort(order, [&](int first, int second)
+                             { return preferred_edge(children[first], children[second]); });
+    std::vector<SearchLine> lines;
+    for (const int index : std::span(order).first(std::min<std::size_t>(count, order.size())))
+    {
+        const auto & edge = children[index];
+        const int samples = visits(edge);
+        if (!lines.empty() && samples < MIN_VARIATION_VISITS)
+        {
+            break;
+        }
+        std::optional<seat_values_type> value;
+        if (samples > 0)
+        {
+            value = m_nodes[edge.child].value_sum;
+            for (auto & share : *value)
+            {
+                share /= static_cast<float>(samples);
+            }
+        }
+        lines.push_back({.pv = principal_variation(index), .value = value, .visits = samples});
+    }
+    if (lines.size() > 2)
+    {
+        // Visits choose the alternatives, but the minimum share makes them a poor order.
+        std::ranges::stable_sort(std::span(lines).subspan(1), std::greater{}, [player = m_state.current_player()](const SearchLine & line)
+                                 { return (*line.value)[player]; });
+    }
+    return lines;
 }
 
 SearchResult Tree::result() const
@@ -720,6 +805,10 @@ void validate_limits(const SearchLimits & limits)
     {
         throw std::invalid_argument("batch_size and progress_ms must be positive");
     }
+    if (limits.lines < 0)
+    {
+        throw std::invalid_argument("lines must be nonnegative");
+    }
 }
 
 } /* end anonymous namespace */
@@ -745,7 +834,12 @@ SearchResult search(const GameState & state, const SearchLimits & limits, const 
         };
         if (on_progress)
         {
-            on_progress({.depth = 1, .visits = 0, .root_value = result.root_value, .pv = result.pv, .time = millis(std::chrono::steady_clock::now() - started)});
+            SearchProgress progress{.depth = 1, .visits = 0, .root_value = result.root_value, .pv = result.pv, .time = millis(std::chrono::steady_clock::now() - started)};
+            if (limits.lines > 0)
+            {
+                progress.lines.push_back({.pv = result.pv, .value = result.root_value, .visits = 0});
+            }
+            on_progress(progress);
         }
         return result;
     }
@@ -759,6 +853,7 @@ SearchResult search(const GameState & state, const SearchLimits & limits, const 
             .root_value = tree.root_value(),
             .pv = tree.principal_variation(),
             .time = millis(now - started),
+            .lines = limits.lines > 0 ? tree.ranked_lines(limits.lines) : std::vector<SearchLine>{},
         });
     };
     if (state.is_terminal())
@@ -824,6 +919,10 @@ SearchResult search(const GameState & state, const SearchLimits & limits, const 
     tree.reserve(1);
     batch.add(tree, tree.select().node, state, features, masks);
     evaluate_batch();
+    if (limits.lines > 1)
+    {
+        tree.widen_root(limits.lines);
+    }
 
     auto last_progress = started;
     while (can_start_batch())

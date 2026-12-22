@@ -338,6 +338,7 @@ void QtpSession::handshake()
                " min 1 max " + std::to_string(m_max_threads));
     write_line("option name hash type spin default " + std::to_string(m_default_hash_mb) +
                " min 1 max " + std::to_string(MAX_HASH_MB));
+    write_line("option name multipv type spin default 1 min 1 max " + std::to_string(SEARCH_MAX_MULTIPV));
 }
 
 void QtpSession::new_game(arguments_type arguments)
@@ -415,6 +416,10 @@ void QtpSession::set_option(arguments_type arguments)
     {
         m_hash_mb = detail::parse_number<std::size_t>(value, name, 1, MAX_HASH_MB);
         m_searcher.reset();
+    }
+    else if (name == "multipv")
+    {
+        m_multipv = detail::parse_number(value, name, 1U, SEARCH_MAX_MULTIPV);
     }
     else
     {
@@ -604,7 +609,7 @@ void QtpSession::show()
 
 Action QtpSession::go(arguments_type arguments, const std::atomic_bool & stop)
 {
-    SearchLimits limits{.threads = m_threads};
+    SearchLimits limits{.threads = m_threads, .multipv = m_multipv};
     std::vector<std::string_view> keys;
     for (const auto argument : arguments)
     {
@@ -651,7 +656,12 @@ Action QtpSession::go(arguments_type arguments, const std::atomic_bool & stop)
 void QtpSession::write_info(const SearchInfo & info)
 {
     std::ostringstream line;
-    line << "info depth " << info.depth << " score ";
+    line << "info depth " << info.depth;
+    if (info.multipv > 0)
+    {
+        line << " multipv " << info.multipv;
+    }
+    line << " score ";
     if (info.score >= SEARCH_MATE_THRESHOLD)
     {
         line << "win " << SEARCH_MATE_SCORE - info.score;

@@ -12,7 +12,9 @@
 #include <future>
 #include <initializer_list>
 #include <random>
+#include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace quoridor
@@ -175,6 +177,87 @@ TEST(Search, ReturnsAForcedFourPlayerPassEvenWithNoCompletedDepth)
 
     EXPECT_EQ(searcher.search(state, {.depth = 3}, running), pass);
     EXPECT_EQ(searcher.search(state, {.depth = 3}, stopped), pass);
+}
+
+TEST(Search, RankedScoresMatchSeparateSearchesAtTheSameDepth)
+{
+    const std::vector<std::pair<GameState, int>> positions{
+        {GameState::initial({5, 2, 2, 0}), 4},
+        {replay({3, 2, 1, 0}, {"a1v"}), 5},
+        {replay({3, 2, 1, 0}, {"a1", "a1v", "a2"}), 2},
+        {replay({4, 4, 2, 0}, {"c2", "b2"}), 3},
+    };
+    const std::atomic_bool stop{false};
+    for (const auto & [state, depth] : positions)
+    {
+        Searcher searcher(1);
+        std::vector<SearchInfo> lines;
+        const auto best = searcher.search(state, {.depth = depth, .multipv = 3}, stop, [&](const SearchInfo & info)
+                                          { lines.push_back(info); });
+        ActionList legal;
+        state.legal_actions(legal);
+        const auto count = std::min<std::size_t>(3, legal.size());
+        ASSERT_GE(lines.size(), count);
+        const auto final = std::span(lines).last(count);
+        EXPECT_EQ(final.front().pv[0], best);
+        for (std::size_t index = 0; index < final.size(); ++index)
+        {
+            const auto & line = final[index];
+            SCOPED_TRACE(::testing::Message() << "size=" << state.config().size
+                                              << " players=" << state.config().players << " rank=" << index + 1);
+            EXPECT_EQ(line.multipv, index + 1);
+            EXPECT_EQ(line.depth, final.front().depth);
+            EXPECT_EQ(line.nodes, final.front().nodes);
+            EXPECT_EQ(line.time, final.front().time);
+            ASSERT_FALSE(line.pv.empty());
+            expect_legal_pv(state, line.pv);
+            if (index > 0)
+            {
+                EXPECT_GE(final[index - 1].score, line.score);
+                const auto previous = final.first(index);
+                EXPECT_TRUE(std::ranges::none_of(previous, [&](const SearchInfo & other)
+                                                 { return other.pv[0] == line.pv[0]; }));
+            }
+            SearchInfo restricted;
+            Searcher(1).search(state, {.depth = line.depth, .root_move = line.pv[0]}, stop, [&](const SearchInfo & info)
+                               { restricted = info; });
+            EXPECT_EQ(restricted.score, line.score);
+        }
+    }
+}
+
+TEST(Search, RankedSearchPublishesOnlyCompleteDepths)
+{
+    const auto state = GameState::initial({5, 2, 2, 0});
+    const std::atomic_bool stop{false};
+    std::vector<SearchInfo> lines;
+    const auto report = [&lines](const SearchInfo & info)
+    { lines.push_back(info); };
+    const auto best = Searcher(1).search(state, {.depth = 1, .multipv = 3}, stop, report);
+    ASSERT_EQ(lines.size(), 3);
+    const auto budget = lines.back().nodes + 1;
+    lines.clear();
+    EXPECT_EQ(Searcher(1).search(state, {.nodes = budget, .multipv = 3}, stop, report), best);
+    ASSERT_EQ(lines.size(), 3);
+    EXPECT_EQ(lines.back().depth, 1);
+
+    lines.clear();
+    EXPECT_TRUE(state.is_legal(Searcher(1).search(state, {.nodes = 1, .multipv = 3}, stop, report)));
+    EXPECT_TRUE(lines.empty());
+}
+
+TEST(Search, RankedSearchReportsTheOnlyLegalAction)
+{
+    const auto state = replay({3, 4, 1, 0}, {"b1v", "b2", "a1v", "c3"});
+    const std::atomic_bool stop{false};
+    std::vector<SearchInfo> lines;
+    const auto best = Searcher(1).search(state, {.depth = 1, .multipv = 5}, stop, [&](const SearchInfo & info)
+                                         { lines.push_back(info); });
+    ASSERT_EQ(lines.size(), 1);
+    EXPECT_EQ(best, parse_action("pass", state));
+    EXPECT_EQ(lines[0].multipv, 1);
+    ASSERT_FALSE(lines[0].pv.empty());
+    EXPECT_EQ(lines[0].pv[0], best);
 }
 
 TEST(Search, ReportsEveryCompletedDepthThroughTheDepthLimit)

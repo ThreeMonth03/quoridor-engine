@@ -101,6 +101,7 @@ private:
     std::mt19937 m_random{DEFAULT_SEED};
     unsigned m_max_threads;
     unsigned m_threads;
+    unsigned m_multipv = 1;
     std::size_t m_default_hash_mb;
     std::size_t m_hash_mb;
     std::unique_ptr<Searcher> m_searcher;

@@ -277,20 +277,20 @@ export function createBoard(view, window, move) {
         if (focusedAction) board.focus({ preventScroll: true });
     }
 
-    function drawBestMove(entry, next, names) {
+    function drawBestMove(entry, next, names, label) {
         if (!hintLayer) return;
         const { action, pv = [] } = entry ?? {};
         $("pass").classList.toggle(
             "suggested",
             action === "pass" && legal.has("pass"),
         );
-        const key = JSON.stringify([action, pv[1], next]);
+        const key = JSON.stringify([action, pv[1], next, label]);
         if (key === hintKey) return;
         hintKey = key;
         hintLayer.replaceChildren();
         const seat = position.to_move;
         const hints = [
-            [action, names[seat], "Best move", "best"],
+            [action, names[seat], label, "best"],
             [
                 pv[1],
                 names[(seat + 1) % names.length],
@@ -299,9 +299,9 @@ export function createBoard(view, window, move) {
             ],
             [next, names[seat], "Played next", "played"],
         ];
-        for (const [hintAction, name, label, kind] of hints) {
+        for (const [hintAction, name, text, kind] of hints) {
             if (hintAction && hintAction !== "pass")
-                drawHint(hintAction, name, label, kind);
+                drawHint(hintAction, name, text, kind);
         }
         const passes = hints.filter(
             ([hintAction, , , kind]) =>

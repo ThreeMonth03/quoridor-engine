@@ -524,6 +524,31 @@ kbd {
 
 #probability-detail { min-height: 1.55rem; padding: 0 1rem 0.6rem; }
 
+#recommendations { display: grid; gap: 0.35rem; padding: 0 1rem 0.75rem; }
+
+#recommendations-title { margin: 0; font-size: 0.9375rem; }
+
+#recommended-moves {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.4rem;
+    list-style: none;
+    padding: 0;
+}
+
+#recommended-moves button {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+    inline-size: 100%;
+    min-block-size: 44px;
+}
+
+#recommended-moves button[aria-pressed="true"] { background: var(--selected); }
+
+#recommendation-change { color: var(--muted); font-size: 0.8125rem; }
+
 .analysis-panel dl {
     padding: 0 1rem 0.85rem;
     display: grid;

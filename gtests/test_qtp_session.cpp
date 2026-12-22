@@ -42,6 +42,7 @@ TEST(Qtp, HandshakeDefaultStateIdleStopAndQuit)
         "option name seed type spin default 0 min 0 max 2147483647\n"
         "option name threads type spin default 1 min 1 max 1\n"
         "option name hash type spin default 16 min 1 max 256\n"
+        "option name multipv type spin default 1 min 1 max 5\n"
         "ok\n" +
         std::string(START_STATE) + "ok\nok\n";
     EXPECT_EQ(run_script("\nqtp\nstate\nstop\nquit\nignored\n"), expected);
@@ -175,6 +176,8 @@ TEST(Qtp, RejectsBadCommandsWithoutChangingPosition)
         "setoption seed=2147483648\n"
         "setoption threads=2\n"
         "setoption hash=0\n"
+        "setoption multipv=0\n"
+        "setoption multipv=6\n"
         "setoption unknown=1\n"
         "position X\n"
         "position c2 c2\n"
@@ -216,6 +219,8 @@ TEST(Qtp, RejectsBadCommandsWithoutChangingPosition)
               "error invalid seed\n"
               "error invalid threads\n"
               "error invalid hash\n"
+              "error invalid multipv\n"
+              "error invalid multipv\n"
               "error unknown option unknown\n"
               "error illegal action X at ply 0\n"
               "error illegal action c2 at ply 1\n"
