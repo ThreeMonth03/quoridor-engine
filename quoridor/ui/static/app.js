@@ -12,11 +12,20 @@ const seatOrders = {
     2: ["South", "North"],
     4: ["South", "West", "North", "East"],
 };
-const goalEdges = {South: "top", West: "right", North: "bottom", East: "left"};
+const goalEdges = {
+    South: "top",
+    West: "right",
+    North: "bottom",
+    East: "left",
+};
 const seatDefaults = Object.fromEntries(
     seatOrders[4].map((name, index) => [
         name,
-        {kind: index === 0 ? "human" : "engine", player: "search", movetime_ms: 500},
+        {
+            kind: index === 0 ? "human" : "engine",
+            player: "search",
+            movetime_ms: 500,
+        },
     ]),
 );
 
@@ -78,11 +87,21 @@ function wallRect(action, size) {
     const horizontal = action.endsWith("h");
     const w = horizontal ? length : width;
     const h = horizontal ? width : length;
-    return {x: x + (tile - w) / 2, y: y - (tile + h) / 2, width: w, height: h};
+    return {
+        x: x + (tile - w) / 2,
+        y: y - (tile + h) / 2,
+        width: w,
+        height: h,
+    };
 }
 
 function actionAttributes(action, label) {
-    return {"data-action": action, role: "button", tabindex: 0, "aria-label": label};
+    return {
+        "data-action": action,
+        role: "button",
+        tabindex: 0,
+        "aria-label": label,
+    };
 }
 
 function humanTurn() {
@@ -91,13 +110,23 @@ function humanTurn() {
 
 function drawGrid(size, names) {
     const edge = size * tile;
-    board.setAttribute("viewBox", [-margin, -margin, edge + 2 * margin, edge + 2 * margin].join(" "));
+    board.setAttribute(
+        "viewBox",
+        [-margin, -margin, edge + 2 * margin, edge + 2 * margin].join(" "),
+    );
     svg(board, "rect", {
-        x: -6, y: -6, width: edge + 12, height: edge + 12, rx: 12, class: "board-back",
+        x: -6,
+        y: -6,
+        width: edge + 12,
+        height: edge + 12,
+        rx: 12,
+        class: "board-back",
     });
     for (const name of names) {
         const horizontal = ["top", "bottom"].includes(goalEdges[name]);
-        const offset = ["top", "left"].includes(goalEdges[name]) ? -5 : edge + 1;
+        const offset = ["top", "left"].includes(goalEdges[name])
+            ? -5
+            : edge + 1;
         svg(board, "rect", {
             x: horizontal ? 4 : offset,
             y: horizontal ? offset : 4,
@@ -112,13 +141,26 @@ function drawGrid(size, names) {
     for (let y = 0; y < size; y++) {
         const bottom = y * tile;
         const coordinateCenter = bottom + tile / 2;
-        svg(board, "text", {x: coordinateCenter, y: edge + 18, class: "coordinate"},
-            String.fromCharCode(97 + y));
-        svg(board, "text", {x: -19, y: edge - coordinateCenter, class: "coordinate"}, y + 1);
+        svg(
+            board,
+            "text",
+            { x: coordinateCenter, y: edge + 18, class: "coordinate" },
+            String.fromCharCode(97 + y),
+        );
+        svg(
+            board,
+            "text",
+            { x: -19, y: edge - coordinateCenter, class: "coordinate" },
+            y + 1,
+        );
         for (let x = 0; x < size; x++) {
             svg(squares, "rect", {
-                x: x * tile + inset, y: bottom + inset,
-                width: tile - 2 * inset, height: tile - 2 * inset, rx: 7, class: "square",
+                x: x * tile + inset,
+                y: bottom + inset,
+                width: tile - 2 * inset,
+                height: tile - 2 * inset,
+                rx: 7,
+                class: "square",
             });
         }
     }
@@ -132,10 +174,11 @@ function drawPawns(state, names) {
             transform: `translate(${x} ${y})`,
         });
         svg(marker, "title", {}, `${names[seat]} on ${pawn}`);
-        svg(marker, "circle", {cy: 3, r: 18, class: "pawn-shadow"});
-        svg(marker, "circle", {r: 16, class: "pawn"});
-        svg(marker, "circle", {cy: -1, r: 8, class: "pawn-center"});
-        if (seat === state.to_move) svg(marker, "circle", {r: 21, class: "pawn-ring"});
+        svg(marker, "circle", { cy: 3, r: 18, class: "pawn-shadow" });
+        svg(marker, "circle", { r: 16, class: "pawn" });
+        svg(marker, "circle", { cy: -1, r: 8, class: "pawn-center" });
+        if (seat === state.to_move)
+            svg(marker, "circle", { r: 21, class: "pawn-ring" });
     });
 }
 
@@ -147,8 +190,14 @@ function drawDestinations(legal, size, name) {
             ...actionAttributes(action, `Move to ${action}`),
             class: `destination ${name.toLowerCase()}`,
         });
-        svg(target, "rect", {x: x - 26, y: y - 26, width: 52, height: 52, rx: 7});
-        svg(target, "circle", {cx: x, cy: y, r: 8});
+        svg(target, "rect", {
+            x: x - 26,
+            y: y - 26,
+            width: 52,
+            height: 52,
+            rx: 7,
+        });
+        svg(target, "circle", { cx: x, cy: y, r: 8 });
     }
 }
 
@@ -160,9 +209,18 @@ function drawWallTarget(x, y, size, anchor) {
     const top = y === size - 2 ? -tile : -tile / 2;
     const bottom = y === 0 ? tile : tile / 2;
     const points = [
-        [-inset, top], [inset, top], [inset, -inset], [right, -inset],
-        [right, inset], [inset, inset], [inset, bottom], [-inset, bottom],
-        [-inset, inset], [left, inset], [left, -inset], [-inset, -inset],
+        [-inset, top],
+        [inset, top],
+        [inset, -inset],
+        [right, -inset],
+        [right, inset],
+        [inset, inset],
+        [inset, bottom],
+        [-inset, bottom],
+        [-inset, inset],
+        [left, inset],
+        [left, -inset],
+        [-inset, -inset],
     ];
     svg(board, "polygon", {
         points: points.map((point) => point.join(",")).join(" "),
@@ -196,7 +254,7 @@ function pointerWall(event) {
     const anchor = target.dataset.anchor;
     if (!anchor) return undefined;
     const point = new DOMPoint(event.clientX, event.clientY);
-    const {x, y} = point.matrixTransform(target.getScreenCTM().inverse());
+    const { x, y } = point.matrixTransform(target.getScreenCTM().inverse());
     return anchor + (Math.abs(x) >= Math.abs(y) ? "h" : "v");
 }
 
@@ -206,7 +264,11 @@ function drawLastPawnMove(state, names, record) {
     const name = names[seat];
     // Earlier turns of this seat may have been wall placements or passes.
     let previous;
-    for (let index = record.length - 1 - state.players; index >= 0; index -= state.players) {
+    for (
+        let index = record.length - 1 - state.players;
+        index >= 0;
+        index -= state.players
+    ) {
         if (record[index].length !== 2) continue;
         previous = coordinate(record[index]);
         break;
@@ -215,17 +277,24 @@ function drawLastPawnMove(state, names, record) {
         const middle = Math.floor(state.size / 2);
         const last = state.size - 1;
         previous = {
-            South: [middle, 0], West: [0, last - middle],
-            North: [last - middle, last], East: [last, middle],
+            South: [middle, 0],
+            West: [0, last - middle],
+            North: [last - middle, last],
+            East: [last, middle],
         }[name];
     }
     const [cx, cy] = center(...previous, state.size);
-    svg(board, "circle", {cx, cy, r: 20, class: `last-pawn-move ${name.toLowerCase()}`});
+    svg(board, "circle", {
+        cx,
+        cy,
+        r: 20,
+        class: `last-pawn-move ${name.toLowerCase()}`,
+    });
 }
 
 function drawBoard() {
     if (!game) return;
-    const {state, record} = game;
+    const { state, record } = game;
     const names = seatOrders[state.players];
     const lastAction = record.at(-1);
     board.replaceChildren();
@@ -234,7 +303,9 @@ function drawBoard() {
     for (const wall of state.placed || []) {
         svg(board, "rect", {
             ...wallRect(wall, state.size),
-            rx: 3, class: wall === lastAction ? "placed-wall last-wall" : "placed-wall",
+            rx: 3,
+            class:
+                wall === lastAction ? "placed-wall last-wall" : "placed-wall",
         });
     }
     drawPawns(state, names);
@@ -243,18 +314,27 @@ function drawBoard() {
         drawDestinations(legal, state.size, names[state.to_move]);
         drawWallTargets(legal, state.size);
     }
-    hintLayer = svg(board, "g", {class: "move-hints"});
+    hintLayer = svg(board, "g", { class: "move-hints" });
     hintEntry = undefined;
-    wallPreview = svg(board, "rect", {rx: 3, class: "preview", visibility: "hidden"});
+    wallPreview = svg(board, "rect", {
+        rx: 3,
+        class: "preview",
+        visibility: "hidden",
+    });
 }
 
 function drawBestMove() {
     if (!hintLayer) return;
-    const {state, record} = game;
+    const { state, record } = game;
     const current = game.analysis?.at(-1);
-    const entry = $("show-best-move").checked && humanTurn()
-        && current?.ply === record.length && current.seat === state.to_move
-        && game.legal.includes(current.action) ? current : null;
+    const entry =
+        $("show-best-move").checked &&
+        humanTurn() &&
+        current?.ply === record.length &&
+        current.seat === state.to_move &&
+        game.legal.includes(current.action)
+            ? current
+            : null;
     $("pass").classList.toggle("suggested", entry?.action === "pass");
     const key = JSON.stringify([entry?.action, entry?.pv[1]]);
     if (key === hintEntry) return;
@@ -263,26 +343,45 @@ function drawBestMove() {
     if (!entry) return;
     const names = seatOrders[state.players];
     drawHint(entry.action, state.size, names[entry.seat], false);
-    drawHint(entry.pv[1], state.size, names[(entry.seat + 1) % state.players], true);
+    drawHint(
+        entry.pv[1],
+        state.size,
+        names[(entry.seat + 1) % state.players],
+        true,
+    );
 }
 
 function drawHint(action, size, name, reply) {
     if (!action) return;
     if (action === "pass") {
         if (reply) {
-            svg(hintLayer, "text", {x: size * tile / 2, y: -15,
-                class: `pass-reply ${name.toLowerCase()}`}, `${name} would pass`);
+            svg(
+                hintLayer,
+                "text",
+                {
+                    x: (size * tile) / 2,
+                    y: -15,
+                    class: `pass-reply ${name.toLowerCase()}`,
+                },
+                `${name} would pass`,
+            );
         }
         return;
     }
     const label = `${reply ? "Expected reply" : "Best move"} ${action}`;
     const className = `move-hint ${name.toLowerCase()}${reply ? " reply" : ""}`;
     const [x, y] = center(...coordinate(action), size);
-    const shape = action.length === 2
-        ? {x: x - 24, y: y - 24, width: 48, height: 48}
-        : wallRect(action, size);
-    svg(hintLayer, "rect", {...shape, rx: 5, class: className,
-        role: "img", "aria-label": label});
+    const shape =
+        action.length === 2
+            ? { x: x - 24, y: y - 24, width: 48, height: 48 }
+            : wallRect(action, size);
+    svg(hintLayer, "rect", {
+        ...shape,
+        rx: 5,
+        class: className,
+        role: "img",
+        "aria-label": label,
+    });
 }
 
 function previewWall(action) {
@@ -293,12 +392,17 @@ function previewWall(action) {
         return;
     }
     const allowed = game.legal.includes(action);
-    for (const [key, value] of Object.entries(wallRect(action, game.state.size))) {
+    for (const [key, value] of Object.entries(
+        wallRect(action, game.state.size),
+    )) {
         wallPreview.setAttribute(key, value);
     }
     wallPreview.setAttribute("class", allowed ? "preview legal" : "preview");
     wallPreview.setAttribute("visibility", "visible");
-    showText("board-hint", allowed ? `Place wall ${action}.` : `Wall ${action} is unavailable.`);
+    showText(
+        "board-hint",
+        allowed ? `Place wall ${action}.` : `Wall ${action} is unavailable.`,
+    );
 }
 
 function drawSeats(state, names) {
@@ -307,11 +411,19 @@ function drawSeats(state, names) {
     names.forEach((name, index) => {
         const current = index === state.to_move;
         const seat = game.seats[index];
-        const row = html("li", undefined, `seat-row ${name.toLowerCase()}${current ? " current" : ""}`);
+        const row = html(
+            "li",
+            undefined,
+            `seat-row ${name.toLowerCase()}${current ? " current" : ""}`,
+        );
         if (current) row.setAttribute("aria-current", "true");
         const details = html("div");
-        const kind = seat.kind === "human" ? "Human" : `Engine / ${seat.player}`;
-        details.append(html("div", name, "seat-name"), html("div", kind, "seat-kind"));
+        const kind =
+            seat.kind === "human" ? "Human" : `Engine / ${seat.player}`;
+        details.append(
+            html("div", name, "seat-name"),
+            html("div", kind, "seat-kind"),
+        );
         const walls = html("span", undefined, "wall-count");
         const count = state.walls_left[index];
         walls.append(html("strong", count), count === 1 ? " wall" : " walls");
@@ -341,7 +453,8 @@ function evaluation(info, name, player, players) {
         if (player === "network") {
             // The network reports win minus loss with two players and its
             // outcome share above an even 25% with four.
-            const share = players === 4 ? info.score + 25 : (info.score + 100) / 2;
+            const share =
+                players === 4 ? info.score + 25 : (info.score + 100) / 2;
             return `${Math.round(share)}% expected for ${name}`;
         }
         return `${info.score > 0 ? "+" : ""}${(info.score / 100).toFixed(2)} steps for ${name}`;
@@ -350,17 +463,33 @@ function evaluation(info, name, player, players) {
 }
 
 function updateAnalysis(names) {
-    const {info, thinking, info_seat: infoSeat} = game;
+    const { info, thinking, info_seat: infoSeat } = game;
     const seat = infoSeat ?? game.state.to_move;
     $("analysis-panel").hidden = !thinking && !info;
     showText("analysis-seat", names[seat] || "");
     showText("depth", info ? String(info.depth) : "-");
-    showText("score", info ? evaluation(info, names[seat], game.seats[seat].player, names.length) : "-");
+    showText(
+        "score",
+        info
+            ? evaluation(
+                  info,
+                  names[seat],
+                  game.seats[seat].player,
+                  names.length,
+              )
+            : "-",
+    );
     showText("pv", info?.pv.join(" ") || "-");
 }
 
 function updateChart(names) {
-    const {id, record, analysis = [], analysis_pending: pending, analysis_error: error} = game;
+    const {
+        id,
+        record,
+        analysis = [],
+        analysis_pending: pending,
+        analysis_error: error,
+    } = game;
     const key = JSON.stringify([id, record, analysis, pending, error]);
     if (key === chartKey) return;
     chartKey = key;
@@ -369,9 +498,13 @@ function updateChart(names) {
     // SVG elements have no hidden property, so set the attribute directly.
     chart.toggleAttribute("hidden", points.length === 0);
     legend.hidden = points.length === 0;
-    const details = error ? "Analysis unavailable."
-        : pending ? "Analysing positions..."
-        : points.length ? "" : "No win probabilities available.";
+    const details = error
+        ? "Analysis unavailable."
+        : pending
+          ? "Analysing positions..."
+          : points.length
+            ? ""
+            : "No win probabilities available.";
     showText("probability-detail", details);
     chart.replaceChildren();
     legend.replaceChildren();
@@ -380,21 +513,35 @@ function updateChart(names) {
     const lastPly = record.length;
     const left = 38;
     const right = 295;
-    const x = (ply) => left + (right - left) * ply / Math.max(lastPly, 1);
+    const x = (ply) => left + ((right - left) * ply) / Math.max(lastPly, 1);
     const y = (probability) => 108 - 96 * probability;
     for (const probability of [0, 0.5, 1]) {
         const level = y(probability);
         const reference = probability === 0.5 && names.length === 2;
-        svg(chart, "line", {x1: left, x2: right, y1: level, y2: level,
-            class: reference ? "probability-reference" : "probability-grid"});
-        svg(chart, "text", {x: left - 5, y: level, "text-anchor": "end"},
-            `${100 * probability}%`);
+        svg(chart, "line", {
+            x1: left,
+            x2: right,
+            y1: level,
+            y2: level,
+            class: reference ? "probability-reference" : "probability-grid",
+        });
+        svg(
+            chart,
+            "text",
+            { x: left - 5, y: level, "text-anchor": "end" },
+            `${100 * probability}%`,
+        );
     }
-    svg(chart, "text", {x: left, y: 124, "text-anchor": "middle"}, "0");
+    svg(chart, "text", { x: left, y: 124, "text-anchor": "middle" }, "0");
     if (lastPly) {
-        svg(chart, "text", {x: right, y: 124, "text-anchor": "end"}, lastPly);
+        svg(chart, "text", { x: right, y: 124, "text-anchor": "end" }, lastPly);
     }
-    svg(chart, "text", {x: (left + right) / 2, y: 124, "text-anchor": "middle"}, "Ply");
+    svg(
+        chart,
+        "text",
+        { x: (left + right) / 2, y: 124, "text-anchor": "middle" },
+        "Ply",
+    );
     for (const seat of seats) {
         drawProbabilitySeries(points, seat, names[seat], x, y);
         legend.append(html("li", names[seat], names[seat].toLowerCase()));
@@ -404,36 +551,61 @@ function updateChart(names) {
 
 function drawProbabilitySeries(points, seat, name, x, y) {
     const color = name.toLowerCase();
-    const path = points.map(({ply, win_probability: probability}, index) => {
+    const path = points.map(({ ply, win_probability: probability }, index) => {
         const connect = points[index - 1]?.ply === ply - 1;
         return `${connect ? "L" : "M"} ${x(ply)} ${y(probability[seat])}`;
     });
-    svg(chart, "path", {d: path.join(" "), class: `probability-line ${color}`,
-        "aria-label": name});
-    for (const {ply, win_probability: probability} of points) {
-        svg(chart, "circle", {cx: x(ply), cy: y(probability[seat]), r: 2.5,
-            class: `probability-point ${color}`});
+    svg(chart, "path", {
+        d: path.join(" "),
+        class: `probability-line ${color}`,
+        "aria-label": name,
+    });
+    for (const { ply, win_probability: probability } of points) {
+        svg(chart, "circle", {
+            cx: x(ply),
+            cy: y(probability[seat]),
+            r: 2.5,
+            class: `probability-point ${color}`,
+        });
     }
 }
 
 function drawProbabilityTargets(points, seats, names, record, x, fallback) {
-    points.forEach(({ply, win_probability: probability}, index) => {
+    points.forEach(({ ply, win_probability: probability }, index) => {
         const center = x(ply);
-        const left = index ? (center + x(points[index - 1].ply)) / 2 : center - 8;
-        const right = index + 1 < points.length
-            ? (center + x(points[index + 1].ply)) / 2 : center + 8;
+        const left = index
+            ? (center + x(points[index - 1].ply)) / 2
+            : center - 8;
+        const right =
+            index + 1 < points.length
+                ? (center + x(points[index + 1].ply)) / 2
+                : center + 8;
         const action = ply ? record[ply - 1] : "Start";
-        const chances = seats.map((seat) => `${names[seat]} ${(100 * probability[seat]).toFixed(1)}%`);
+        const chances = seats.map(
+            (seat) => `${names[seat]} ${(100 * probability[seat]).toFixed(1)}%`,
+        );
         const detail = `Ply ${ply} / ${action} / ${chances.join(" / ")}`;
-        const target = svg(chart, "rect", {x: left, y: 5, width: right - left,
-            height: 110, class: "probability-target", tabindex: 0, role: "img",
-            "aria-label": detail, "data-ply": ply});
+        const target = svg(chart, "rect", {
+            x: left,
+            y: 5,
+            width: right - left,
+            height: 110,
+            class: "probability-target",
+            tabindex: 0,
+            role: "img",
+            "aria-label": detail,
+            "data-ply": ply,
+        });
         svg(target, "title", {}, detail);
         for (const event of ["pointerenter", "focus"]) {
-            target.addEventListener(event, () => showText("probability-detail", detail));
+            target.addEventListener(event, () =>
+                showText("probability-detail", detail),
+            );
         }
         for (const event of ["pointerleave", "blur"]) {
-            target.addEventListener(event, () => showText("probability-detail", fallback));
+            target.addEventListener(event, () =>
+                showText("probability-detail", fallback),
+            );
         }
     });
 }
@@ -444,9 +616,14 @@ function updateTurn(state, names) {
     const overlay = $("game-over");
     overlay.hidden = !finished;
     $("turn-panel").className = [
-        "panel", "turn-panel", name?.toLowerCase(),
-        game.thinking ? "thinking" : "", finished ? "finished" : "",
-    ].filter(Boolean).join(" ");
+        "panel",
+        "turn-panel",
+        name?.toLowerCase(),
+        game.thinking ? "thinking" : "",
+        finished ? "finished" : "",
+    ]
+        .filter(Boolean)
+        .join(" ");
     if (finished) {
         const result = state.result === "draw" ? "Draw" : `${name} wins`;
         showText("turn", result);
@@ -465,7 +642,8 @@ function updateTurn(state, names) {
     } else {
         showText("turn", `${name} to move`);
         showText("turn-detail", "Human turn");
-        hint = game.legal.includes("pass") ? "Pass to end your turn."
+        hint = game.legal.includes("pass")
+            ? "Pass to end your turn."
             : "Choose a highlighted square or hover over a groove to place a wall.";
     }
     showText("board-hint", hint);
@@ -480,9 +658,12 @@ function updateControls() {
 }
 
 function render() {
-    const {state} = game;
+    const { state } = game;
     const names = seatOrders[state.players];
-    showText("board-spec", `${state.size} x ${state.size} / ${state.players} players`);
+    showText(
+        "board-spec",
+        `${state.size} x ${state.size} / ${state.players} players`,
+    );
     updateTurn(state, names);
     updateControls();
     updateAnalysis(names);
@@ -490,7 +671,12 @@ function render() {
     showError("error", game.error);
 
     const key = JSON.stringify([
-        game.id, game.record, state.to_move, state.result, game.error, game.thinking,
+        game.id,
+        game.record,
+        state.to_move,
+        state.result,
+        game.error,
+        game.thinking,
     ]);
     if (boardKey !== key) {
         boardKey = key;
@@ -502,11 +688,14 @@ function render() {
 }
 
 async function request(path, body) {
-    const options = body === undefined ? {} : {
-        method: "POST",
-        headers: {"Content-Type": "application/json"},
-        body: JSON.stringify(body),
-    };
+    const options =
+        body === undefined
+            ? {}
+            : {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify(body),
+              };
     const response = await fetch(path, options);
     const result = await response.json();
     if (!response.ok) throw new Error(result.error);
@@ -562,7 +751,7 @@ async function submit(path, body, errorId = "error") {
 
 function move(action) {
     if (humanTurn() && game.legal.includes(action)) {
-        submit(gamePath("/actions"), {action});
+        submit(gamePath("/actions"), { action });
     }
 }
 
@@ -582,14 +771,20 @@ function seatFields(name) {
     const player = html("select");
     player.name = `${name}-player`;
     for (const option of enginePlayers) {
-        player.add(new Option(option[0].toUpperCase() + option.slice(1), option));
+        player.add(
+            new Option(option[0].toUpperCase() + option.slice(1), option),
+        );
     }
     player.value = seatDefaults[name].player;
 
     const time = html("input");
     Object.assign(time, {
-        name: `${name}-movetime`, type: "number", min: 1, max: 60000,
-        value: seatDefaults[name].movetime_ms, required: true,
+        name: `${name}-movetime`,
+        type: "number",
+        min: 1,
+        max: 60000,
+        value: seatDefaults[name].movetime_ms,
+        required: true,
     });
     const kindLabel = html("label", "Controlled by");
     const playerLabel = html("label", "Engine player");
@@ -612,8 +807,14 @@ function seatFields(name) {
 function updateSeatSettings() {
     const seats = $("seat-settings");
     const names = seatOrders[form.elements.players.value];
-    const existing = new Map([...seats.children].map((node) => [node.className, node]));
-    seats.replaceChildren(...names.map((name) => existing.get(name.toLowerCase()) || seatFields(name)));
+    const existing = new Map(
+        [...seats.children].map((node) => [node.className, node]),
+    );
+    seats.replaceChildren(
+        ...names.map(
+            (name) => existing.get(name.toLowerCase()) || seatFields(name),
+        ),
+    );
 }
 
 function readSettings() {
@@ -625,11 +826,13 @@ function readSettings() {
         walls: Number(fields.get("walls")),
         seats: seatOrders[players].map((name) => {
             const kind = fields.get(`${name}-kind`);
-            return kind === "human" ? {kind} : {
-                kind,
-                player: fields.get(`${name}-player`),
-                movetime_ms: Number(fields.get(`${name}-movetime`)),
-            };
+            return kind === "human"
+                ? { kind }
+                : {
+                      kind,
+                      player: fields.get(`${name}-player`),
+                      movetime_ms: Number(fields.get(`${name}-movetime`)),
+                  };
         }),
     };
 }
@@ -641,7 +844,9 @@ function newGame() {
 }
 
 board.addEventListener("click", (event) => {
-    const action = pointerWall(event) || event.target.closest("[data-action]")?.dataset.action;
+    const action =
+        pointerWall(event) ||
+        event.target.closest("[data-action]")?.dataset.action;
     if (action) move(action);
 });
 board.addEventListener("pointermove", (event) => {
@@ -653,7 +858,9 @@ board.addEventListener("pointermove", (event) => {
     previewWall(action);
 });
 board.addEventListener("pointerleave", () => previewWall());
-board.addEventListener("focusin", (event) => previewWall(event.target.dataset.wall));
+board.addEventListener("focusin", (event) =>
+    previewWall(event.target.dataset.wall),
+);
 board.addEventListener("focusout", () => previewWall());
 board.addEventListener("keydown", (event) => {
     if (["Enter", " "].includes(event.key) && event.target.dataset.action) {
@@ -673,7 +880,9 @@ setup.addEventListener("cancel", (event) => {
 });
 form.elements.players.addEventListener("change", () => {
     const walls = form.elements.walls;
-    if (Number(walls.value) === (form.elements.players.value === "4" ? 10 : 5)) {
+    if (
+        Number(walls.value) === (form.elements.players.value === "4" ? 10 : 5)
+    ) {
         walls.value = form.elements.players.value === "4" ? 5 : 10;
     }
     updateSeatSettings();
@@ -690,18 +899,26 @@ form.addEventListener("submit", async (event) => {
     if (started) setup.close();
 });
 document.addEventListener("keydown", (event) => {
-    if (setup.open || event.altKey || event.ctrlKey || event.metaKey || event.repeat) return;
-    if (event.target.closest("input, select, textarea, [contenteditable]")) return;
+    if (
+        setup.open ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.repeat
+    )
+        return;
+    if (event.target.closest("input, select, textarea, [contenteditable]"))
+        return;
     if (event.key.toLowerCase() === "n") newGame();
     if (event.key.toLowerCase() === "u") undo();
 });
 
 async function initialize() {
     try {
-        ({engine_players: enginePlayers} = await request("/api/options"));
+        ({ engine_players: enginePlayers } = await request("/api/options"));
         updateSeatSettings();
         $("new-game").disabled = false;
-        if (!await submit("/api/games", readSettings())) {
+        if (!(await submit("/api/games", readSettings()))) {
             showText("turn", "Game unavailable");
             showText("board-hint", "Open New game to try again.");
         }
