@@ -375,8 +375,14 @@ python -m quoridor.nn.engine --checkpoint runs/5x5/ckpt-0012.pt --device cpu
 uses 800 simulations by default. Change that budget with
 `setoption simulations=<count>`. The progress score scales the root value
 for the seat to move by 100. Four-player scores first subtract the neutral
-share of 0.25. The engine uses eager inference and buckets of 1, 2, 4 and
-8 leaves to keep move latency low.
+share of 0.25. The batch limit is one attempt per 32 completed visits,
+rounded down and kept between 8 and 64. Waiting visits count in full for
+exploration and as 0.3 of a loss for value. The search finishes the batch
+as soon as more than eight descents reach a waiting leaf.
+
+Inference uses buckets of 1, 2, 4, 8, 16, 32 and 64 leaves. Add
+`--device cuda --compile` to compile the network. Eager inference is the
+default because compilation can delay the first move.
 
 To rate a checkpoint against the C++ alpha-beta engine, build the C++
 engine and copy `quoridor/arena/configs/nn-5x5.toml`. Replace

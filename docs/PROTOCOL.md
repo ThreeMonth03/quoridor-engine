@@ -155,6 +155,12 @@ info depth <n> score <cp <n> | win <n> | loss <n>> nodes <n> nps <n> time <ms> p
 Ends a running `go` as soon as possible; the engine then prints its
 `bestmove`. Without a running search `stop` prints `ok`.
 
+The network engine finishes the current evaluation batch before returning
+on `stop` or `movetime`. It evaluates the root even if a search is stopped
+before it starts so it can return a legal move. It reports progress
+between batches about every 100 ms and once at the end. The first CUDA
+evaluation with compilation enabled can take longer.
+
 ### `show`
 
 Prints the board as `#`-prefixed data lines (free-form, for people) and then

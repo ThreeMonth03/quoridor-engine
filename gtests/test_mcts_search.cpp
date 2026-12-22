@@ -1,4 +1,5 @@
 #include <quoridor/mcts/mcts.hpp>
+#include <quoridor/mcts/tree.hpp>
 
 #include <quoridor/nn/encoding.hpp>
 #include <quoridor/rules/notation.hpp>
@@ -293,6 +294,46 @@ TEST(MctsSearch, CombinedLimitsStopAtVisitsOrDepthWithoutOvershooting)
     const auto draw_in_one = GameState::initial({.size = 5, .players = 2, .walls = 1, .max_plies = 1});
     expect_legal_result(draw_in_one, mcts::search(draw_in_one, {.depth = 3}, evaluate), 1);
     expect_legal_result(draw_in_one, mcts::search(draw_in_one, {.visits = 4, .depth = 3}, evaluate), 4);
+}
+
+TEST(MctsSearch, CancellingAnEvaluationClearsTheWaitingPath)
+{
+    const auto state = GameState::initial({.size = 3, .players = 2, .walls = 1});
+    mcts::detail::Tree tree(state, {.c_puct = 0.0F, .fpu_reduction = 2.0F, .virtual_loss = 0.3F});
+    mcts::detail::Batch batch;
+    tree.reserve(2);
+    batch.reserve(1);
+    const auto root = tree.select();
+    ASSERT_TRUE(root.leaf);
+    std::array<float, static_cast<std::size_t>(nn::FEATURE_PLANES) * 9> features{};
+    std::vector<std::uint8_t> mask(nn::policy_size(3));
+    const std::vector<float> logits(mask.size());
+    const std::array<float, nn::VALUE_CATEGORIES> probs{0.0F, 0.0F, 0.0F, 0.0F, 1.0F};
+    batch.add(tree, root.node, *root.leaf, features, mask);
+    batch.submit(logits, probs);
+
+    const auto leaf = tree.select(true, true);
+    ASSERT_TRUE(leaf.leaf);
+    batch.add(tree, leaf.node, *leaf.leaf, features, mask);
+    const auto collision = tree.select(true, true);
+    ASSERT_TRUE(collision.collided);
+    EXPECT_EQ(collision.node, leaf.node);
+    EXPECT_EQ(tree.pending_visits(), 2);
+    EXPECT_EQ(tree.visits(), 0);
+    tree.clear_collision(collision.node);
+    EXPECT_EQ(tree.pending_visits(), 1);
+    batch.cancel();
+    EXPECT_TRUE(batch.empty());
+    EXPECT_EQ(tree.pending_visits(), 0);
+    EXPECT_EQ(tree.visits(), 0);
+
+    const auto retry = tree.select(true, true);
+    ASSERT_TRUE(retry.leaf);
+    EXPECT_EQ(retry.node, leaf.node);
+    batch.add(tree, retry.node, *retry.leaf, features, mask);
+    batch.submit(logits, probs);
+    EXPECT_EQ(tree.pending_visits(), 0);
+    expect_legal_result(state, tree.result(), 1);
 }
 
 TEST(MctsSearch, DepthOnlySearchContinuesPastAShallowTerminalLeaf)

@@ -48,6 +48,8 @@ set to **Human** and set the other to **Engine** with **Network** as its
 player. The seat's time per move is the network's MCTS time limit.
 Use `--network-device cpu` or `--network-device cuda` to select a device.
 The default, `auto`, uses CUDA when PyTorch reports it is available.
+Add `--network-compile` to compile CUDA inference. Compilation can delay
+the first move.
 
 The server loads the checkpoint on CPU before listening and exits if loading
 fails. Starting a network game can take several seconds while the engine
