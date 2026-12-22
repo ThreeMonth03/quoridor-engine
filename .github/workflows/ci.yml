@@ -39,7 +39,7 @@ jobs:
         env:
           QUORIDOR_ENGINE: build/release/bin/quoridor_engine
           QUORIDOR_STRICT_SKIPS: "1"
-        run: make build gtest pytest jstest
+        run: make build gtest pytest jstest QUORIDOR_BUILD_PYTHON=ON
 
   sanitizer:
     runs-on: ubuntu-24.04
@@ -49,10 +49,36 @@ jobs:
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - name: Install binding test tools
+        run: python -m pip install -c contrib/ci/requirements.txt pybind11 pytest numpy
       - name: Run AddressSanitizer and UndefinedBehaviorSanitizer tests
-        run: make asan
+        run: make -j4 asan
       - name: Run ThreadSanitizer tests
         run: make tsan
+
+  clang:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      CC: clang-18
+      CXX: clang++-18
+    steps:
+      - name: Check out source
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - name: Install pybind11
+        run: python -m pip install -c contrib/ci/requirements.txt pybind11
+      - name: Build with Clang and run the C++ tests
+        run: make -j4 gtest QUORIDOR_BUILD_PYTHON=ON
 
   lint:
     runs-on: ubuntu-24.04
@@ -79,4 +105,4 @@ jobs:
       - name: Check Python types
         run: make typecheck
       - name: Run clang-tidy
-        run: make tidy
+        run: make tidy QUORIDOR_BUILD_PYTHON=ON
