@@ -7,3 +7,6 @@ clang-format==21.1.2
 clang-tidy==21.1.1
 numpy==2.5.5
 torch==2.15.0+cpu
+coverage==7.18.0
+gcovr==8.9
+diff-cover==12.0.0

@@ -3,6 +3,7 @@
 import errno
 import json
 import os
+import shlex
 import socket
 import subprocess
 import sys
@@ -591,10 +592,12 @@ def test_undo_discards_inflight_analysis_even_when_replaying_same_move(
 @pytest.mark.parametrize("size", range(3, 10))
 @pytest.mark.parametrize("players", [2, 4])
 def test_native_analysis_returns_legal_hint_and_probability(size, players):
-    if not _NATIVE.is_file():
+    override = os.environ.get("QUORIDOR_ENGINE")
+    if not override and not _NATIVE.is_file():
         pytest.skip("Native QTP engine unavailable. Run make build.")
+    command = shlex.split(override) if override else (str(_NATIVE),)
     with running_client(
-        (str(_NATIVE),), analysis_time_ms=100, analysis_threads=2
+        command, analysis_time_ms=100, analysis_threads=2
     ) as connection:
         seats = [_HUMAN, _GREEDY, *([_HUMAN] * (players - 2))]
         first = connection.new(size, 5, seats)
