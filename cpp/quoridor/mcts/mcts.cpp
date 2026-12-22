@@ -1,3 +1,4 @@
+#include <quoridor/mcts/race.hpp>
 #include <quoridor/mcts/tree.hpp>
 
 #include <algorithm>
@@ -15,22 +16,21 @@ namespace
 constexpr double ROOT_NOISE_CONCENTRATION = 10.0;
 constexpr float ROOT_NOISE_FRACTION = 0.25F;
 
-seat_values_type terminal_value(const GameState & state)
+seat_values_type outcome_value(const GameState & state, int winner)
 {
     if (state.config().players == 2)
     {
-        const auto value = state.winner() == -1 ? 0.0F : state.winner() == 0 ? 1.0F
-                                                                             : -1.0F;
+        const auto value = winner == -1 ? 0.0F : (winner == 0 ? 1.0F : -1.0F);
         return {value, -value, 0.0F, 0.0F};
     }
     seat_values_type values{};
-    if (state.winner() == -1)
+    if (winner == -1)
     {
         values.fill(0.25F);
     }
     else
     {
-        values[state.winner()] = 1.0F;
+        values[winner] = 1.0F;
     }
     return values;
 }
@@ -70,9 +70,10 @@ void validate_probs(std::span<const float> probs)
 
 } /* end anonymous namespace */
 
-Tree::Tree(const GameState & state, SearchConfig config)
+Tree::Tree(const GameState & state, SearchConfig config, RaceCache * races)
     : m_state(state)
     , m_config(config)
+    , m_races(races)
 {
     reset(state, nullptr);
 }
@@ -102,7 +103,7 @@ void Tree::reset(const GameState & state, std::mt19937_64 * noise_rng)
     m_edges.clear();
     m_noise_rng = noise_rng;
     m_gumbel.reset();
-    m_root_evaluation = state.is_terminal() ? terminal_value(state) : seat_values_type{};
+    m_root_evaluation = state.is_terminal() ? outcome_value(state, state.winner()) : seat_values_type{};
 }
 
 void Tree::reset_gumbel(const GameState & state, std::mt19937_64 & rng, int budget, int action_limit)
@@ -186,7 +187,7 @@ int Tree::select_edge(int node, int player) const
     return best;
 }
 
-Selection Tree::select(bool revisit_terminal)
+Selection Tree::select(bool revisit_exact)
 {
     while (can_select())
     {
@@ -206,7 +207,7 @@ Selection Tree::select(bool revisit_terminal)
             if (edge.child == -1)
             {
                 edge.child = static_cast<int>(m_nodes.size());
-                m_nodes.push_back({.parent = node});
+                m_nodes.push_back({.parent = node, .race_winner = std::nullopt});
             }
             node = edge.child;
             ++depth;
@@ -216,10 +217,15 @@ Selection Tree::select(bool revisit_terminal)
             // Retry from the root with this exhausted branch excluded.
             continue;
         }
-        if (state.is_terminal())
+        auto & entry = m_nodes[node];
+        if (m_races != nullptr && entry.visits == 0 && is_pawn_race(state))
         {
-            backup(node, terminal_value(state), false);
-            m_nodes[node].blocked = !revisit_terminal;
+            entry.race_winner = m_races->result(state).winner;
+        }
+        if (state.is_terminal() || entry.race_winner)
+        {
+            backup(node, outcome_value(state, entry.race_winner.value_or(state.winner())), false);
+            entry.blocked = !revisit_exact;
             advance_gumbel_phase();
             return {.leaf = std::nullopt, .depth = depth, .progressed = true};
         }
@@ -671,7 +677,23 @@ SearchResult search(const GameState & state, const SearchLimits & limits, const 
     {
         return std::chrono::duration_cast<std::chrono::milliseconds>(duration);
     };
-    detail::Tree tree(state, config);
+    thread_local detail::RaceCache races;
+    if (detail::is_pawn_race(state))
+    {
+        const auto action = races.best_action(state);
+        SearchResult result{
+            .best_action = action,
+            .visit_counts = std::vector<int>(nn::policy_size(state.config().size)),
+            .root_value = detail::outcome_value(state, races.result(state).winner),
+            .pv = {action},
+        };
+        if (on_progress)
+        {
+            on_progress({.depth = 1, .visits = 0, .root_value = result.root_value, .pv = result.pv, .time = millis(std::chrono::steady_clock::now() - started)});
+        }
+        return result;
+    }
+    detail::Tree tree(state, config, &races);
     int depth = 0;
     const auto report = [&](std::chrono::steady_clock::time_point now)
     {
@@ -752,7 +774,7 @@ SearchResult search(const GameState & state, const SearchLimits & limits, const 
         tree.reserve(1 + tree.visits() + attempts);
         for (int attempt = 0; attempt < attempts && can_select(); ++attempt)
         {
-            // Revisiting a terminal leaf cannot advance a depth-only search.
+            // Revisiting an exact leaf cannot advance a depth-only search.
             const auto selection = tree.select(!depth_only);
             if (!selection.progressed)
             {

@@ -224,6 +224,8 @@ class Trainer:
         identity["self_play"] = {
             "root": SelfPlayConfig.root,
             "gumbel_actions": SelfPlayConfig.gumbel_actions,
+            "solve_races": SelfPlayConfig.solve_races,
+            "opening_plies": SelfPlayConfig.opening_plies,
             **identity["self_play"],
         }
         # Older checkpoints predate inference settings.

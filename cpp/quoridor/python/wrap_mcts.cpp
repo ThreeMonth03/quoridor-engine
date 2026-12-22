@@ -129,6 +129,7 @@ py::list samples_to_python(const std::vector<mcts::SelfPlaySample> & samples, in
         }
         result["moves_left"] = sample.moves_left;
         result["value_category"] = sample.value_category;
+        result["root_value"] = py::array_t<float>(nn::VALUE_CATEGORIES, sample.root_value.data());
         result["players"] = sample.players;
         result["full_search"] = sample.full_search;
         result["game_id"] = sample.game_id;
@@ -248,7 +249,7 @@ py::tuple search(const GameState & state, const py::function & evaluator, std::o
     return py::make_tuple(std::move(best), counts, values, format_pv(result.pv, config.size));
 }
 
-mcts::SelfPlayConfig self_play_config(int size, int players, std::optional<int> walls, int max_plies, int full_visits, std::optional<int> fast_visits, float full_probability, int temperature_plies, float c_puct, float fpu_reduction, const std::string & root, int gumbel_actions)
+mcts::SelfPlayConfig self_play_config(int size, int players, std::optional<int> walls, int max_plies, int full_visits, std::optional<int> fast_visits, float full_probability, int temperature_plies, float c_puct, float fpu_reduction, const std::string & root, int gumbel_actions, bool solve_races, int opening_plies)
 {
     if (root != "puct" && root != "gumbel")
     {
@@ -263,6 +264,8 @@ mcts::SelfPlayConfig self_play_config(int size, int players, std::optional<int> 
         .temperature_plies = temperature_plies,
         .root = root == "gumbel" ? mcts::RootRule::GUMBEL : mcts::RootRule::PUCT,
         .gumbel_actions = gumbel_actions,
+        .solve_races = solve_races,
+        .opening_plies = opening_plies,
     };
     config.validate();
     return config;
@@ -286,7 +289,9 @@ void wrap_mcts(py::module_ & module)
              py::arg("c_puct") = 1.5F,
              py::arg("fpu_reduction") = 0.25F,
              py::arg("root") = "puct",
-             py::arg("gumbel_actions") = 16);
+             py::arg("gumbel_actions") = 16,
+             py::arg("solve_races") = false,
+             py::arg("opening_plies") = 0);
     py::class_<mcts::SelfPlayPool>(module, "SelfPlayPool", "Play independent games using batches supplied by an evaluator.")
         .def(py::init([](const mcts::SelfPlayConfig & config, int games, std::uint64_t seed)
                       {

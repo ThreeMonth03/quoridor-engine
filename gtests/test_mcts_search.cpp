@@ -135,7 +135,7 @@ TEST(MctsSearch, FindsUniqueNonterminalForcedWinsWithExactValues)
         const auto result = mcts::search(state, {.visits = 160}, [&exact](const auto & batch, auto logits, auto probs)
                                          { exact.evaluate(batch, logits, probs); });
         EXPECT_EQ(result.best_action, winning[0]);
-        expect_legal_result(state, result, 160);
+        expect_legal_result(state, result, walls == 0 ? 0 : 160);
     }
 }
 
@@ -151,6 +151,7 @@ TEST(MctsSearch, UniformBatchesAreDeterministicAndLegal)
         {
             const auto & state = batch.states[row];
             EXPECT_FALSE(state.is_terminal());
+            EXPECT_FALSE(state.config().players == 2 && state.walls_remaining(0) == 0 && state.walls_remaining(1) == 0);
             const auto stride = static_cast<std::size_t>(nn::policy_size(state.config().size));
             std::vector<std::uint8_t> mask(stride);
             nn::encode_policy_mask(state, mask);
@@ -169,7 +170,8 @@ TEST(MctsSearch, UniformBatchesAreDeterministicAndLegal)
             EXPECT_EQ(first.visit_counts, second.visit_counts);
             EXPECT_EQ(first.root_value, second.root_value);
             EXPECT_EQ(first.pv, second.pv);
-            expect_legal_result(state, first, 37);
+            const bool race = players == 2 && state.walls_remaining(0) == 0 && state.walls_remaining(1) == 0;
+            expect_legal_result(state, first, race ? 0 : 37);
             ASSERT_TRUE(first.best_action);
             state.apply_checked(*first.best_action);
         }
@@ -181,7 +183,7 @@ TEST(MctsSearch, MapsRelativeValuesAndTerminalDraws)
 {
     for (const int players : {2, 4})
     {
-        auto state = GameState::initial({.size = 5, .players = players, .walls = 0, .max_plies = 2});
+        auto state = GameState::initial({.size = 5, .players = players, .walls = 1, .max_plies = 2});
         const mcts::evaluator_type evaluate = [](const auto & batch, auto logits, auto probs)
         {
             ASSERT_EQ(batch.states.size(), 1U);
@@ -288,14 +290,14 @@ TEST(MctsSearch, CombinedLimitsStopAtVisitsOrDepthWithoutOvershooting)
         expect_legal_result(state, result, expected_visits);
     }
 
-    const auto draw_in_one = GameState::initial({.size = 5, .players = 2, .walls = 0, .max_plies = 1});
+    const auto draw_in_one = GameState::initial({.size = 5, .players = 2, .walls = 1, .max_plies = 1});
     expect_legal_result(draw_in_one, mcts::search(draw_in_one, {.depth = 3}, evaluate), 1);
     expect_legal_result(draw_in_one, mcts::search(draw_in_one, {.visits = 4, .depth = 3}, evaluate), 4);
 }
 
 TEST(MctsSearch, DepthOnlySearchContinuesPastAShallowTerminalLeaf)
 {
-    auto state = GameState::initial({.size = 3, .players = 2, .walls = 0});
+    auto state = GameState::initial({.size = 3, .players = 2, .walls = 1});
     for (const auto move : {"a1", "c3", "a2", "b3"})
     {
         state.apply_checked(parse_action(move, 3));
