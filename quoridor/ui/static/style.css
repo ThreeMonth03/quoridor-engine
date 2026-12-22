@@ -353,7 +353,7 @@ kbd {
     inset: 0;
     display: grid;
     place-items: center;
-    background: var(--veil);
+    pointer-events: none;
 }
 
 .game-over-card {
@@ -364,6 +364,8 @@ kbd {
     border: 1px solid var(--border);
     border-radius: 12px;
     background: var(--panel);
+    box-shadow: 0 6px 24px rgb(0 0 0 / 35%);
+    pointer-events: auto;
 }
 
 #board-result { margin: 0; color: var(--seat, var(--accent)); font-size: 1.5rem; }
