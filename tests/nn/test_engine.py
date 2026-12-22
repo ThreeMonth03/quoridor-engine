@@ -137,6 +137,11 @@ def test_nn_engine_reports_a_solved_race(nn_command):
         assert report.pv == ("b1",)
 
 
+def test_compile_flag_keeps_cpu_engine_playable(nn_command):
+    with Engine([*nn_command, "--compile"]) as engine:
+        assert engine.go(nodes=16) in engine.legal()
+
+
 @pytest.mark.parametrize(
     "device",
     [

@@ -16,6 +16,7 @@ struct Selection
     int node = -1;
     int depth = 0;
     bool progressed = false;
+    bool collided = false;
 }; /* end struct Selection */
 
 class Tree
@@ -31,16 +32,18 @@ public:
     const GameState & state() const { return m_state; }
     int visits() const { return m_nodes.front().visits; }
     int pending_visits() const { return m_nodes.front().pending; }
-    bool can_select() const { return !m_nodes.front().blocked; }
+    bool can_select() const { return !m_nodes.front().blocked && !m_nodes.front().waiting; }
 
     // Reserve storage outside selection. A traversal creates at most one node.
     void reserve(int nodes);
     void reset(const GameState & state, std::mt19937_64 * noise_rng);
     void reset_gumbel(const GameState & state, std::mt19937_64 & rng, int budget, int action_limit);
-    Selection select(bool revisit_exact = true);
+    Selection select(bool revisit_exact = true, bool allow_collisions = false);
+    void clear_collision(int node);
     void write_mask(int node, std::span<std::uint8_t> mask) const;
     void validate_logits(int node, std::span<const float> logits) const;
     void evaluate(int node, const GameState & state, std::span<const float> logits, std::span<const float> probs);
+    void cancel_evaluation(int node);
     Action best_action() const;
     Action sample_action(std::mt19937_64 & rng) const;
     SearchResult result() const;
@@ -65,8 +68,8 @@ private:
         int visits = 0;
         int pending = 0;
         std::optional<int> race_winner;
-        // A pending leaf, an exact leaf visited in a depth-only search,
-        // or an internal node whose children are all blocked.
+        bool waiting = false;
+        // An exact leaf visited in a depth-only search, or a node with no selectable children.
         bool blocked = false;
     }; /* end struct Node */
 
@@ -98,8 +101,9 @@ private:
     std::span<const Edge> edges(int node) const;
     void open_edges(int node, const GameState & state);
     void add_noise(std::span<Edge> root_edges);
+    void change_pending(int node, int delta);
     void backup(int node, const seat_values_type & values, bool pending);
-    int select_edge(int node, int player) const;
+    int select_edge(int node, int player, bool allow_collisions) const;
     int most_visited(int node) const;
     int visits(const Edge & edge) const;
     void start_gumbel(GumbelRoot & root, std::span<const float> logits, float maximum);
@@ -137,6 +141,7 @@ public:
     void reserve(std::size_t capacity);
     void add(Tree & tree, int node, const GameState & state, std::span<float> features, std::span<std::uint8_t> masks);
     void submit(std::span<const float> logits, std::span<const float> probs);
+    void cancel();
 
 private:
     struct Pending

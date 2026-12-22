@@ -445,7 +445,205 @@ def test_search_depth_does_not_count_plies_already_played():
     assert reports[-1]["visits"] == counts.sum() >= len(pv)
 
 
-def test_stop_from_another_thread_finishes_the_in_flight_batch():
+def test_depth_only_batch_search_continues_past_a_solved_pawn_race():
+    state = _core.GameState(3, 2, 1)
+    state.apply("a1h")
+    race = state.action_index("a2h")
+    root_features = state.features()
+    reports = []
+
+    def evaluate(features, mask):
+        assert features[:, 10:12].any(axis=(1, 2, 3)).all()
+        logits, values = uniform(features, mask)
+        if np.array_equal(features[0], root_features):
+            logits.fill(-np.inf)
+            logits[0, race] = 0
+        return logits, values
+
+    stop = _core.SearchStop()
+
+    def progress(info):
+        reports.append(info)
+        # Bound the test if the search repeatedly selects the solved child.
+        if info["visits"] > 10:
+            stop.set()
+
+    _, counts, _, pv = _core.search(
+        state,
+        evaluate,
+        depth=2,
+        batch_size=64,
+        stop=stop,
+        on_progress=progress,
+        progress_ms=1,
+        virtual_loss=0.3,
+        collision_limit=8,
+        batch_visit_divisor=32,
+    )
+    assert reports[-1]["depth"] == 2
+    assert reports[-1]["visits"] == counts.sum()
+    assert counts[race] == 1
+    for action in pv:
+        state.apply(action)
+
+
+@pytest.mark.parametrize(
+    ("setting", "value"),
+    [
+        ("virtual_loss", -0.1),
+        ("virtual_loss", 1.1),
+        ("virtual_loss", float("nan")),
+        ("collision_limit", -2),
+        ("batch_visit_divisor", -1),
+    ],
+)
+def test_search_rejects_invalid_batch_settings(setting, value):
+    with pytest.raises(ValueError, match=setting):
+        _core.search(
+            _core.GameState(5, 2, 1),
+            uniform,
+            simulations=1,
+            **{setting: value},
+        )
+
+
+def test_search_grows_batches_with_completed_visits():
+    state = _core.GameState(9, 4, 10)
+    widths = []
+
+    def evaluate(features, mask):
+        widths.append(len(features))
+        return uniform(features, mask)
+
+    _, counts, _, _ = _core.search(
+        state,
+        evaluate,
+        simulations=2400,
+        batch_size=64,
+        c_puct=100,
+        virtual_loss=0.3,
+        collision_limit=8,
+        batch_visit_divisor=32,
+    )
+    assert widths[0] == 1
+    finished = 0
+    for width in widths[1:]:
+        assert width == min(64, 2400 - finished, max(8, finished // 32))
+        finished += width
+    assert max(widths) == 64
+    assert finished == counts.sum() == 2400
+
+
+@pytest.mark.parametrize(("limit", "width"), [(7, 1), (8, 2)])
+def test_waiting_leaf_spreads_later_descents_until_collision_cutoff(
+    limit,
+    width,
+):
+    state = _core.GameState(9, 2, 10)
+    stop = _core.SearchStop()
+    sizes = []
+
+    def evaluate(features, mask):
+        sizes.append(len(features))
+        logits, values = uniform(features, mask)
+        if len(sizes) == 1:
+            choices = np.flatnonzero(mask[0])[:2]
+            logits.fill(-np.inf)
+            logits[0, choices] = [np.log(4), 0]
+        else:
+            stop.set()
+        return logits, values
+
+    _, counts, _, _ = _core.search(
+        state,
+        evaluate,
+        batch_size=64,
+        stop=stop,
+        c_puct=2.9,
+        fpu_reduction=2,
+        virtual_loss=0.3,
+        collision_limit=limit,
+    )
+    # The second move becomes preferable after eight collisions.
+    assert sizes == [1, width]
+    assert counts.sum() == width
+
+
+@pytest.mark.parametrize(("loss", "width"), [(0.3, 1), (1.0, 8)])
+def test_waiting_visits_count_as_partial_losses_in_value(loss, width):
+    state = _core.GameState(9, 2, 10)
+    stop = _core.SearchStop()
+    sizes = []
+
+    def evaluate(features, mask):
+        sizes.append(len(features))
+        logits, values = uniform(features, mask)
+        if len(sizes) == 1:
+            values[0, [1, 4]] = [0.9, 0.1]
+        elif len(sizes) == 2:
+            values[0, [1, 4]] = [0.75, 0.25]
+        else:
+            stop.set()
+        return logits, values
+
+    _, counts, _, _ = _core.search(
+        state,
+        evaluate,
+        stop=stop,
+        batch_size=8,
+        c_puct=0,
+        fpu_reduction=0.45,
+        virtual_loss=loss,
+        collision_limit=0,
+    )
+    assert sizes == [1, 1, width]
+    assert counts.sum() == width + 1
+
+
+@pytest.mark.parametrize("end", ["time", "exception"])
+def test_in_flight_batch_with_collisions_handles_time_and_evaluator_failure(
+    end,
+):
+    state = _core.GameState(5, 2, 2)
+    sizes = []
+    reports = []
+
+    def evaluate(features, mask):
+        sizes.append(len(features))
+        if len(sizes) == 2:
+            if end == "exception":
+                raise RuntimeError("evaluation failed")
+            sleep(0.21)
+        return uniform(features, mask)
+
+    def search(evaluator):
+        return _core.search(
+            state,
+            evaluator,
+            simulations=16,
+            time_ms=200,
+            batch_size=64,
+            c_puct=0,
+            fpu_reduction=2,
+            virtual_loss=0.3,
+            collision_limit=8,
+            batch_visit_divisor=32,
+            on_progress=reports.append,
+        )
+
+    if end == "exception":
+        with pytest.raises(RuntimeError, match="evaluation failed"):
+            search(evaluate)
+        assert search(uniform)[1].sum() == 16
+    else:
+        _, counts, _, _ = search(evaluate)
+        assert reports[-1]["visits"] == counts.sum() == 1
+        assert reports[-1]["time_ms"] >= 200
+    assert sizes == [1, 1]
+
+
+@pytest.mark.parametrize("collisions", [False, True])
+def test_stop_from_another_thread_finishes_the_in_flight_batch(collisions):
     state = _core.GameState(5, 2, 2)
     stop = _core.SearchStop()
     batch_started, stop_set = Event(), Event()
@@ -467,15 +665,21 @@ def test_stop_from_another_thread_finishes_the_in_flight_batch():
     assert not stop.is_set()
     thread = Thread(target=request_stop)
     thread.start()
+    settings = (
+        {"c_puct": 0, "fpu_reduction": 2, "collision_limit": 8}
+        if collisions
+        else {}
+    )
     try:
         action, counts, _, pv = _core.search(
-            state, evaluator, batch_size=4, stop=stop
+            state, evaluator, batch_size=16, stop=stop, **settings
         )
     finally:
         thread.join(5)
     assert stop.is_set()
-    assert batch_sizes == [1, 4]
-    assert counts.sum() == 4
+    width = 1 if collisions else 16
+    assert batch_sizes == [1, width]
+    assert counts.sum() == width
     assert action == pv[0] and action in state.legal_actions()
     stop.clear()
     assert not stop.is_set()

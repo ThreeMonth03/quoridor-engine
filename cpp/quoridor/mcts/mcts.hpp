@@ -20,6 +20,9 @@ struct SearchConfig
     float fpu_reduction = 0.25F;
     float c_visit = 50.0F;
     float c_scale = 1.0F;
+    float virtual_loss = 1.0F;
+    int collision_limit = -1; // Negative skips waiting leaves.
+    int batch_visit_divisor = 0; // Positive caps the width at max(8, visits / divisor).
 
     void validate() const;
 }; /* end struct SearchConfig */

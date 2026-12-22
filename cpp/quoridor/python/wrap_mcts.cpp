@@ -193,7 +193,7 @@ py::list format_pv(const std::vector<Action> & actions, int size)
     return pv;
 }
 
-py::tuple search(const GameState & state, const py::function & evaluator, std::optional<int> simulations, std::optional<std::int64_t> time_ms, int batch_size, float c_puct, float fpu_reduction, std::optional<int> depth, const mcts::SearchStop * stop, const std::optional<py::function> & on_progress, std::int64_t progress_ms)
+py::tuple search(const GameState & state, const py::function & evaluator, std::optional<int> simulations, std::optional<std::int64_t> time_ms, int batch_size, float c_puct, float fpu_reduction, std::optional<int> depth, const mcts::SearchStop * stop, const std::optional<py::function> & on_progress, std::int64_t progress_ms, float virtual_loss, int collision_limit, int batch_visit_divisor)
 {
     const GameState snapshot = state;
     const mcts::SearchLimits limits{
@@ -231,7 +231,7 @@ py::tuple search(const GameState & state, const py::function & evaluator, std::o
         return mcts::search(
             snapshot, limits, [&evaluator](const auto & batch, auto logits, auto probs)
             { evaluate_in_python(evaluator, batch, logits, probs); },
-            {.c_puct = c_puct, .fpu_reduction = fpu_reduction},
+            {.c_puct = c_puct, .fpu_reduction = fpu_reduction, .virtual_loss = virtual_loss, .collision_limit = collision_limit, .batch_visit_divisor = batch_visit_divisor},
             report);
     }();
 
@@ -304,7 +304,7 @@ void wrap_mcts(py::module_ & module)
         .def("clear", &mcts::SearchStop::clear)
         .def("is_set", &mcts::SearchStop::is_set);
 
-    module.def("search", &search, py::arg("state"), py::arg("evaluator"), py::kw_only(), py::arg("simulations") = py::none(), py::arg("time_ms") = py::none(), py::arg("batch_size") = 8, py::arg("c_puct") = 1.5F, py::arg("fpu_reduction") = 0.25F, py::arg("depth") = py::none(), py::arg("stop") = py::none(), py::arg("on_progress") = py::none(), py::arg("progress_ms") = 100, "Search a position using a batched evaluator and return the action, visits, values, and principal variation.");
+    module.def("search", &search, py::arg("state"), py::arg("evaluator"), py::kw_only(), py::arg("simulations") = py::none(), py::arg("time_ms") = py::none(), py::arg("batch_size") = 8, py::arg("c_puct") = 1.5F, py::arg("fpu_reduction") = 0.25F, py::arg("depth") = py::none(), py::arg("stop") = py::none(), py::arg("on_progress") = py::none(), py::arg("progress_ms") = 100, py::arg("virtual_loss") = 1.0F, py::arg("collision_limit") = -1, py::arg("batch_visit_divisor") = 0, "Search a position using a batched evaluator and return the action, visits, values, and principal variation.");
 }
 
 } /* end namespace quoridor::detail */

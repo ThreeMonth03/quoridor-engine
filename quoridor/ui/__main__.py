@@ -19,7 +19,9 @@ _DEFAULT_ENGINE = (
 _DEFAULT_HOST = "127.0.0.1"
 
 
-def _network_command(path: Path, requested_device: str) -> list[str]:
+def _network_command(
+    path: Path, requested_device: str, *, compile_network: bool = False
+) -> list[str]:
     try:
         if not path.is_file():
             raise FileNotFoundError("expected a checkpoint file")
@@ -58,6 +60,7 @@ def _network_command(path: Path, requested_device: str) -> list[str]:
         str(path),
         "--device",
         device.type,
+        *(["--compile"] if compile_network else []),
     ]
 
 
@@ -71,6 +74,11 @@ def main() -> None:
         choices=("auto", "cpu", "cuda"),
         default="auto",
         help="Device for network seats (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--network-compile",
+        action="store_true",
+        help="Compile CUDA inference for network seats",
     )
     parser.add_argument("--host", default=_DEFAULT_HOST)
     parser.add_argument("--port", type=int, default=8000)
@@ -92,7 +100,11 @@ def main() -> None:
     if not 1 <= args.analysis_threads <= 64:
         parser.error("--analysis-threads must be between 1 and 64")
     network_command = (
-        _network_command(args.network, args.network_device)
+        _network_command(
+            args.network,
+            args.network_device,
+            compile_network=args.network_compile,
+        )
         if args.network is not None
         else None
     )

@@ -162,4 +162,7 @@ def search(
     stop: SearchStop | None = None,
     on_progress: Callable[[_SearchProgress], object] | None = None,
     progress_ms: SupportsIndex = 100,
+    virtual_loss: SupportsFloat = 1.0,
+    collision_limit: SupportsIndex = -1,
+    batch_visit_divisor: SupportsIndex = 0,
 ) -> tuple[str | None, NDArray[np.intc], _FloatArray, list[str]]: ...

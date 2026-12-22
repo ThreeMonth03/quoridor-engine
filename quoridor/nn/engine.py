@@ -14,14 +14,12 @@ from threading import Condition, Thread
 import torch
 
 from quoridor import _core
-from quoridor.nn.inference import (
-    SEARCH_BATCH_SIZE,
-    SEARCH_INFERENCE,
-    Evaluator,
-    resolve_device,
-)
+from quoridor.nn.config import InferenceConfig
+from quoridor.nn.inference import Evaluator, resolve_device
 
 DEFAULT_SIMULATIONS = 800
+MAX_BATCH_SIZE = 64
+BATCH_BUCKETS = (1, 2, 4, 8, 16, 32, MAX_BATCH_SIZE)
 MAX_INT = 2**31 - 1
 PLAYERS = ("search", "greedy", "random")
 GAME_BOUNDS = {
@@ -363,9 +361,12 @@ class _Session:
                 else self.simulations,
                 time_ms=limits.get("movetime"),
                 depth=limits.get("depth"),
-                batch_size=SEARCH_BATCH_SIZE,
+                batch_size=MAX_BATCH_SIZE,
                 stop=stop,
                 on_progress=progress,
+                virtual_loss=0.3,
+                collision_limit=8,
+                batch_visit_divisor=32,
             )
         except RuntimeError as error:
             print(error, file=sys.stderr, flush=True)
@@ -378,6 +379,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--checkpoint", required=True, type=Path)
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
+    parser.add_argument(
+        "--compile", action="store_true", help="Compile CUDA inference"
+    )
     args = parser.parse_args()
     try:
         device = resolve_device(args.device)
@@ -385,7 +389,9 @@ def main() -> None:
             args.checkpoint, map_location="cpu", weights_only=True
         )
         evaluate = Evaluator.from_checkpoint(
-            checkpoint, device, SEARCH_INFERENCE
+            checkpoint,
+            device,
+            InferenceConfig(compile=args.compile, batch_buckets=BATCH_BUCKETS),
         )
     except (
         OSError,

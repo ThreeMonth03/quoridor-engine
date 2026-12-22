@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cassert>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -152,7 +153,7 @@ void Tree::open_edges(int node, const GameState & state)
     }
 }
 
-int Tree::select_edge(int node, int player) const
+int Tree::select_edge(int node, int player, bool allow_collisions) const
 {
     const auto & entry = m_nodes[node];
     const float parent_value = entry.visits == 0 ? m_root_evaluation[player] : entry.value_sum[player] / static_cast<float>(entry.visits);
@@ -169,13 +170,18 @@ int Tree::select_edge(int node, int player) const
         if (edge.child != -1)
         {
             const auto & child = m_nodes[edge.child];
-            if (child.blocked)
+            if (child.blocked || (child.waiting && !allow_collisions))
             {
                 continue;
             }
             visits = child.visits + child.pending;
-            // Apply the temporary loss from the perspective of the seat selecting this edge.
-            value = (child.value_sum[player] - static_cast<float>(child.pending)) / static_cast<float>(visits);
+            // Pending visits count in full for exploration and as partial losses for value.
+            const float loss = m_config.virtual_loss * static_cast<float>(child.pending);
+            const float value_visits = m_config.virtual_loss == 1.0F ? static_cast<float>(visits) : static_cast<float>(child.visits) + loss;
+            if (value_visits > 0.0F)
+            {
+                value = (child.value_sum[player] - loss) / value_visits;
+            }
         }
         const double score = value + exploration * edge.prior / (1.0 + visits);
         if (best == -1 || score > best_score)
@@ -187,16 +193,16 @@ int Tree::select_edge(int node, int player) const
     return best;
 }
 
-Selection Tree::select(bool revisit_exact)
+Selection Tree::select(bool revisit_exact, bool allow_collisions)
 {
     while (can_select())
     {
         GameState state = m_state;
         int node = 0;
         int depth = 0;
-        while (m_nodes[node].edge_count != 0)
+        while (m_nodes[node].edge_count != 0 && !m_nodes[node].waiting)
         {
-            const int index = node == 0 && m_gumbel ? select_gumbel_edge(*m_gumbel) : select_edge(node, state.current_player());
+            const int index = node == 0 && m_gumbel ? select_gumbel_edge(*m_gumbel) : select_edge(node, state.current_player(), allow_collisions);
             if (index == -1)
             {
                 m_nodes[node].blocked = true;
@@ -218,6 +224,11 @@ Selection Tree::select(bool revisit_exact)
             continue;
         }
         auto & entry = m_nodes[node];
+        if (entry.waiting)
+        {
+            change_pending(node, 1);
+            return {.leaf = std::nullopt, .node = node, .depth = depth, .progressed = true, .collided = true};
+        }
         if (m_races != nullptr && entry.visits == 0 && is_pawn_race(state))
         {
             entry.race_winner = m_races->result(state).winner;
@@ -230,14 +241,24 @@ Selection Tree::select(bool revisit_exact)
             return {.leaf = std::nullopt, .depth = depth, .progressed = true};
         }
         open_edges(node, state);
-        m_nodes[node].blocked = true;
-        for (int ancestor = node; ancestor != -1; ancestor = m_nodes[ancestor].parent)
-        {
-            ++m_nodes[ancestor].pending;
-        }
+        entry.waiting = true;
+        change_pending(node, 1);
         return {.leaf = state, .node = node, .depth = depth, .progressed = true};
     }
     return {};
+}
+
+void Tree::change_pending(int node, int delta)
+{
+    for (int ancestor = node; ancestor != -1; ancestor = m_nodes[ancestor].parent)
+    {
+        m_nodes[ancestor].pending += delta;
+    }
+}
+
+void Tree::clear_collision(int node)
+{
+    change_pending(node, -1);
 }
 
 void Tree::write_mask(int node, std::span<std::uint8_t> mask) const
@@ -345,7 +366,7 @@ int Tree::select_gumbel_edge(const GumbelRoot & root) const
         const int child_index = children[candidate.edge].child;
         const auto * child = child_index == -1 ? nullptr : &m_nodes[child_index];
         const int started = child == nullptr ? 0 : child->visits + child->pending;
-        if (started < fewest && (child == nullptr || !child->blocked))
+        if (started < fewest && (child == nullptr || (!child->blocked && !child->waiting)))
         {
             best = candidate.edge;
             fewest = started;
@@ -464,8 +485,24 @@ void Tree::evaluate(int node, const GameState & state, std::span<const float> lo
             start_gumbel(*m_gumbel, logits, maximum);
         }
     }
+    m_nodes[node].waiting = false;
     backup(node, values, true);
     advance_gumbel_phase();
+}
+
+void Tree::cancel_evaluation(int node)
+{
+    auto & entry = m_nodes[node];
+    // Cancel in reverse order so each leaf's edges are at the end.
+    assert(entry.waiting && m_edges.size() == entry.edge_begin + entry.edge_count);
+    m_edges.resize(entry.edge_begin);
+    entry.edge_count = 0;
+    entry.waiting = false;
+    for (int ancestor = node; ancestor != -1; ancestor = m_nodes[ancestor].parent)
+    {
+        --m_nodes[ancestor].pending;
+        m_nodes[ancestor].blocked = false;
+    }
 }
 
 void Tree::backup(int node, const seat_values_type & values, bool pending)
@@ -630,6 +667,17 @@ void Batch::submit(std::span<const float> logits, std::span<const float> probs)
     m_states.clear();
 }
 
+void Batch::cancel()
+{
+    while (!m_pending.empty())
+    {
+        const auto & pending = m_pending.back();
+        pending.tree->cancel_evaluation(pending.node);
+        m_pending.pop_back();
+    }
+    m_states.clear();
+}
+
 } /* end namespace quoridor::mcts::detail */
 
 namespace quoridor::mcts
@@ -644,6 +692,14 @@ void SearchConfig::validate() const
     if (!std::isfinite(c_visit) || c_visit < 0.0F || !std::isfinite(c_scale) || c_scale < 0.0F)
     {
         throw std::invalid_argument("c_visit and c_scale must be finite and nonnegative");
+    }
+    if (!std::isfinite(virtual_loss) || virtual_loss < 0.0F || virtual_loss > 1.0F)
+    {
+        throw std::invalid_argument("virtual_loss must be finite and in [0, 1]");
+    }
+    if (collision_limit < -1 || batch_visit_divisor < 0)
+    {
+        throw std::invalid_argument("collision_limit must be at least -1 and batch_visit_divisor must be nonnegative");
     }
 }
 
@@ -725,12 +781,13 @@ SearchResult search(const GameState & state, const SearchLimits & limits, const 
     }
     const auto can_select = [&]()
     {
-        return (max_depth == 0 || depth < max_depth) &&
+        return (limits.stop == nullptr || !limits.stop->is_set()) &&
+               (max_depth == 0 || depth < max_depth) &&
                (limits.time.count() == 0 || millis(std::chrono::steady_clock::now() - started) < limits.time);
     };
     const auto can_start_batch = [&]()
     {
-        return tree.can_select() && tree.visits() < max_visits && (limits.stop == nullptr || !limits.stop->is_set()) && can_select();
+        return tree.can_select() && tree.visits() < max_visits && can_select();
     };
     const auto feature_length = static_cast<std::size_t>(nn::FEATURE_PLANES) * state.config().size * state.config().size;
     const auto policy_length = static_cast<std::size_t>(nn::policy_size(state.config().size));
@@ -740,15 +797,30 @@ SearchResult search(const GameState & state, const SearchLimits & limits, const 
     std::vector<float> probs(static_cast<std::size_t>(width) * nn::VALUE_CATEGORIES);
     detail::Batch batch;
     batch.reserve(width);
+    const bool allow_collisions = config.collision_limit >= 0;
+    std::vector<int> collisions;
+    if (allow_collisions)
+    {
+        collisions.reserve(std::min(static_cast<std::size_t>(width), static_cast<std::size_t>(config.collision_limit) + 1));
+    }
     const auto evaluate_batch = [&]()
     {
         auto policy_out = std::span(logits).first(batch.size() * policy_length);
         auto value_out = std::span(probs).first(batch.size() * nn::VALUE_CATEGORIES);
-        evaluate(batch.input(features, masks), policy_out, value_out);
-        batch.submit(policy_out, value_out);
+        try
+        {
+            evaluate(batch.input(features, masks), policy_out, value_out);
+            batch.submit(policy_out, value_out);
+        }
+        catch (...)
+        {
+            batch.cancel();
+            assert(tree.pending_visits() == 0);
+            throw;
+        }
     };
 
-    // Always evaluate the root so cancellation can return a policy-based fallback.
+    // Always evaluate the root so a stopped search can return a policy-based fallback.
     tree.reserve(1);
     batch.add(tree, tree.select().node, state, features, masks);
     evaluate_batch();
@@ -769,13 +841,14 @@ SearchResult search(const GameState & state, const SearchLimits & limits, const 
                 }
             }
         }
-        const int attempts = std::min(width, max_visits - tree.visits());
+        const int ramp_width = config.batch_visit_divisor > 0 ? std::max(8, tree.visits() / config.batch_visit_divisor) : width;
+        const int attempts = std::min({width, max_visits - tree.visits(), ramp_width});
         // Only completed visits can have allocated nodes at a batch boundary.
         tree.reserve(1 + tree.visits() + attempts);
         for (int attempt = 0; attempt < attempts && can_select(); ++attempt)
         {
             // Revisiting an exact leaf cannot advance a depth-only search.
-            const auto selection = tree.select(!depth_only);
+            const auto selection = tree.select(!depth_only, allow_collisions);
             if (!selection.progressed)
             {
                 break;
@@ -785,11 +858,26 @@ SearchResult search(const GameState & state, const SearchLimits & limits, const 
             {
                 batch.add(tree, selection.node, *selection.leaf, features, masks);
             }
+            if (selection.collided)
+            {
+                collisions.push_back(selection.node);
+                // Finish the batch once collisions exceed the limit.
+                if (std::cmp_greater(collisions.size(), config.collision_limit))
+                {
+                    break;
+                }
+            }
         }
+        for (const int node : collisions)
+        {
+            tree.clear_collision(node);
+        }
+        collisions.clear();
         if (!batch.empty())
         {
             evaluate_batch();
         }
+        assert(tree.pending_visits() == 0);
     }
     if (on_progress)
     {
