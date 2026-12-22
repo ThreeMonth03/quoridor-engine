@@ -23,8 +23,7 @@ Edit the direct pins in `contrib/ci/requirements.in` and regenerate
 uv pip compile --python-version 3.12 --python-platform x86_64-unknown-linux-gnu \
   --index-strategy unsafe-best-match --only-binary :all: \
   --generate-hashes --emit-index-url --emit-build-options \
-  --custom-compile-command 'the command in CONTRIBUTING.md' \
-  -o contrib/ci/requirements.txt contrib/ci/requirements.in
+  --output-file contrib/ci/requirements.txt contrib/ci/requirements.in
 ```
 
 Install the lock with the command in [README.md](README.md) and run
