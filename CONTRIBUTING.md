@@ -17,13 +17,12 @@ acceptance criteria. Check open Issues and PRs for overlap.
 ## Python dependencies
 
 Edit the direct pins in `contrib/ci/requirements.in` and regenerate
-`contrib/ci/requirements.txt` with uv 0.11.7. Run this from the repository root.
+`contrib/ci/requirements.txt` with uv 0.11.7:
 
 ```sh
-uv pip compile --python-version 3.12 --python-platform x86_64-unknown-linux-gnu \
-  --index-strategy unsafe-best-match --only-binary :all: \
-  --generate-hashes --emit-index-url --emit-build-options \
-  --output-file contrib/ci/requirements.txt contrib/ci/requirements.in
+cd contrib/ci
+uv pip compile --python-version 3.12 --generate-hashes --emit-index-url \
+  --emit-build-options --output-file requirements.txt requirements.in
 ```
 
 Install the lock with the command in [README.md](README.md) and run

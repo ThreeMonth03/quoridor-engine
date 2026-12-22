@@ -1,4 +1,5 @@
 --extra-index-url https://download.pytorch.org/whl/cpu
+--only-binary :all:
 pybind11==3.0.1
 pytest==9.0.3
 ruff==0.14.0
