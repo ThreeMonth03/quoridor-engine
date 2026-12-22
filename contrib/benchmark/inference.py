@@ -30,7 +30,7 @@ class AutocastEvaluator:
             if device.type == "cuda"
             else torch.contiguous_format
         )
-        self.model = model.eval().to(device=device, memory_format=layout)
+        self.model = model.eval().to(device=device).to(memory_format=layout)
         self.device = device
 
     @torch.inference_mode()
@@ -102,12 +102,11 @@ def main() -> None:
         parser.error("use at least one timed call and three warmup calls")
     try:
         device = resolve_device(args.device)
-        config = InferenceConfig(
-            args.compile, tuple(args.batch_buckets or (args.batch,))
-        )
+        buckets = tuple(args.batch_buckets or (args.batch,))
+        config = InferenceConfig(args.compile, buckets)
     except ValueError as error:
         parser.error(str(error))
-    if args.batch > config.batch_buckets[-1]:
+    if args.batch > buckets[-1]:
         parser.error("batch exceeds the largest batch bucket")
 
     torch.set_num_threads(args.cpu_threads)

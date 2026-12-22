@@ -6,13 +6,14 @@ PYTHON ?= python3
 CLANG_FORMAT ?= clang-format
 CLANG_TIDY ?= clang-tidy
 RUFF ?= ruff
+BASEDPYRIGHT ?= basedpyright
 NODE ?= node
 
 GTEST_SOURCE_DIR ?=
 GTEST_OVERRIDE = $(if $(GTEST_SOURCE_DIR),-DFETCHCONTENT_SOURCE_DIR_GOOGLETEST="$(GTEST_SOURCE_DIR)")
 SOURCE_CHECKS = $(PYTHON) contrib/lint/check_sources.py
 
-.PHONY: build gtest pytest jstest test lint lint-coverage format tidy asan tsan perft
+.PHONY: build gtest pytest jstest test lint lint-coverage typecheck format tidy asan tsan perft
 
 build:
 	$(CMAKE) --preset release $(GTEST_OVERRIDE) \
@@ -41,6 +42,9 @@ lint: lint-coverage
 
 lint-coverage:
 	$(SOURCE_CHECKS) coverage --ruff "$(RUFF)"
+
+typecheck:
+	$(BASEDPYRIGHT) --pythonpath "$(shell $(PYTHON) -c 'import sys; print(sys.executable)')"
 
 format:
 	$(SOURCE_CHECKS) format --clang-format "$(CLANG_FORMAT)" --node "$(NODE)"

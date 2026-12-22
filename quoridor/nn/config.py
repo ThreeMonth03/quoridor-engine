@@ -5,6 +5,7 @@ import tomllib
 from dataclasses import asdict, dataclass, field
 from itertools import pairwise
 from pathlib import Path
+from typing import TypedDict
 
 from quoridor import _core
 
@@ -17,6 +18,13 @@ def _positive_ints(**fields: int) -> None:
     for name, value in fields.items():
         if type(value) is not int or value <= 0:
             raise ValueError(f"{name} must be a positive integer")
+
+
+class _NetworkOptions(TypedDict):
+    blocks: int
+    channels: int
+    aux_opponent_policy: bool
+    aux_moves_left: bool
 
 
 @dataclass(frozen=True)
@@ -45,7 +53,7 @@ class ModelConfig:
                     f"{name}_weight must be finite and nonnegative"
                 )
 
-    def network_options(self) -> dict[str, int | bool]:
+    def network_options(self) -> _NetworkOptions:
         """Return the settings that determine the network architecture."""
         return {
             "blocks": self.blocks,
@@ -111,15 +119,13 @@ class SelfPlayConfig:
             raise ValueError("sizes must be distinct")
         object.__setattr__(self, "sizes", tuple(self.sizes))
         for name in ("size_weights", "walls", "max_plies"):
-            self._validate_per_size(name)
+            self._validate_per_size(name, len(self.sizes))
 
-    def _validate_per_size(self, name: str) -> None:
+    def _validate_per_size(self, name: str, count: int) -> None:
         values = getattr(self, name)
         if values is None:
             return
-        if not isinstance(values, (list, tuple)) or len(values) != len(
-            self.sizes
-        ):
+        if not isinstance(values, (list, tuple)) or len(values) != count:
             raise ValueError(f"{name} must have one entry per size")
         if name == "size_weights":
             if any(
@@ -149,14 +155,15 @@ class SelfPlayConfig:
         if self.sizes is not None:
             size = self.sizes[index]
             standard_walls = 5 if self.players == 4 else 10
+            walls, max_plies = self.walls, self.max_plies
+            assert walls is None or isinstance(walls, tuple)
+            assert max_plies is None or isinstance(max_plies, tuple)
             fields.update(
                 size=size,
                 walls=max(1, round(standard_walls * size / 9))
-                if self.walls is None
-                else self.walls[index],
-                max_plies=16 * size
-                if self.max_plies is None
-                else self.max_plies[index],
+                if walls is None
+                else walls[index],
+                max_plies=16 * size if max_plies is None else max_plies[index],
             )
         return _core.SelfPlayConfig(**fields)
 

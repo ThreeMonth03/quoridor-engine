@@ -42,7 +42,7 @@ def _reason_category(game: GameRecord) -> str:
 
 def count_end_reasons(games: Iterable[GameRecord]) -> Counter[str]:
     """Count game endings by category, including categories with zero games."""
-    counts = Counter(
+    counts: Counter[str] = Counter(
         dict.fromkeys(
             (
                 "goal",

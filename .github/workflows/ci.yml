@@ -76,5 +76,7 @@ jobs:
         run: npm ci --prefix contrib/lint
       - name: Check source coverage, lint and formatting
         run: make lint
+      - name: Check Python types
+        run: make typecheck
       - name: Run clang-tidy
         run: make tidy

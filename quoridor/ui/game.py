@@ -318,8 +318,9 @@ class Game:
                 seat = self._engine_turn()
                 revision = self._revision
                 record = self._state["record"] or []
+                ply = len(self._analysis)
+                epoch = self._analysis_epoch
                 if seat is None:
-                    ply = len(self._analysis)
                     if (
                         ply == self._state["ply"]
                         and self._state["to_move"] is None
@@ -334,7 +335,6 @@ class Game:
                             )
                         )
                         continue
-                    epoch = self._analysis_epoch
                 else:
                     self._info = None
                     self._info_seat = None

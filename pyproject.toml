@@ -11,6 +11,11 @@ addopts = ["--strict-config", "--strict-markers"]
 xfail_strict = true
 filterwarnings = ["error"]
 
+[tool.basedpyright]
+include = ["quoridor", "contrib"]
+pythonVersion = "3.12"
+typeCheckingMode = "standard"
+
 [tool.ruff]
 line-length = 79
 indent-width = 4

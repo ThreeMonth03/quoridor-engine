@@ -27,9 +27,12 @@ def _uniform(features: np.ndarray, legal_mask: np.ndarray) -> Evaluation:
 def _opening(
     config: SelfPlayConfig, rng: np.random.Generator
 ) -> _core.GameState:
+    size, max_plies = config.size, config.max_plies
     walls = 10 if config.walls is None else config.walls
-    board = _core.GameState(config.size, 2, walls, config.max_plies)
-    for _ in range(min(2, config.max_plies - 1)):
+    assert size is not None
+    assert isinstance(walls, int) and isinstance(max_plies, int)
+    board = _core.GameState(size, 2, walls, max_plies)
+    for _ in range(min(2, max_plies - 1)):
         moves = board.legal_actions()
         child = board.copy()
         child.apply(moves[rng.integers(len(moves))])
@@ -65,6 +68,7 @@ def _match(
                     c_puct=config.c_puct,
                     fpu_reduction=config.fpu_reduction,
                 )
+                assert action is not None
                 board.apply(action)
             wins += board.winner == network_seat
             draws += board.winner is None
@@ -93,6 +97,8 @@ def main() -> None:
     )
     settings = checkpoint["config"]
     config = SelfPlayConfig(**settings["self_play"])
+    if config.sizes is not None:
+        parser.error("the comparison needs a single board size")
     if config.players != 2 or config.max_plies == 0:
         parser.error("the comparison needs two players and a finite ply limit")
     visits = config.full_visits if args.visits is None else args.visits

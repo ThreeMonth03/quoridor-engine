@@ -56,7 +56,8 @@ def count_outcomes(
             loser = game.engines[game.loser]
             for winner in game.engines:
                 if winner != loser:
-                    pairs[tuple(sorted((winner, loser)))].add(winner)
+                    first, second = sorted((winner, loser))
+                    pairs[first, second].add(winner)
         elif game.winner is None:
             for pair in combinations(sorted(game.engines), 2):
                 pairs[pair].add(None)
@@ -64,7 +65,8 @@ def count_outcomes(
             winner = game.engines[game.winner]
             for loser in game.engines:
                 if winner != loser:
-                    pairs[tuple(sorted((winner, loser)))].add(winner)
+                    first, second = sorted((winner, loser))
+                    pairs[first, second].add(winner)
     return list(pairs.values())
 
 

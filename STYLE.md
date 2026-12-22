@@ -71,6 +71,9 @@ These conventions follow [SOLVCON STYLE.md](https://github.com/solvcon/solvcon/b
   logic can be understood and tested independently. Do not create a class,
   file, or generic utility module for every helper.
 - Prioritize type annotations on cross-module interfaces and important state.
+- Run `make typecheck` with the basedpyright version pinned in
+  `contrib/ci/requirements.txt`. Keep `quoridor/_core.pyi` in sync with
+  the C++ binding.
 
 The Ruff settings in `pyproject.toml` enable `E4`, `E7`, `E9`, `F`, `E501`,
 `B`, import order (`I`), naming (`N`), modern syntax for Python 3.12 (`UP`)

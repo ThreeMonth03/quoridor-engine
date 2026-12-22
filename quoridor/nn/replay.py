@@ -1,10 +1,11 @@
 """Store self-play examples in bounded, append-only replay shards."""
 
 from collections import defaultdict
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from itertools import groupby, islice
 from pathlib import Path
-from typing import Self
+from typing import Literal, Self
 
 import numpy as np
 
@@ -13,8 +14,19 @@ from quoridor import _core
 FIELDS = ("features", "legal_mask", "policy", "value_category", "players")
 OPPONENT_FIELDS = ("opponent_policy", "opponent_legal_mask")
 
+type _ReplayField = Literal[
+    "features",
+    "legal_mask",
+    "policy",
+    "value_category",
+    "players",
+    "opponent_policy",
+    "opponent_legal_mask",
+    "moves_left",
+]
 
-def _board_size(sample: dict) -> int:
+
+def _board_size(sample: Mapping) -> int:
     return sample["features"].shape[-1]
 
 
@@ -40,7 +52,9 @@ def mirror_rows(batch: dict[str, np.ndarray], rows: np.ndarray) -> None:
     categories[four_player] = _core.mirror_value(targets, 4).argmax(axis=1)
 
 
-def _empty_auxiliary_targets(policy: np.ndarray) -> dict[str, np.ndarray]:
+def _empty_auxiliary_targets(
+    policy: np.ndarray,
+) -> dict[_ReplayField, np.ndarray]:
     return {
         "opponent_policy": np.zeros(policy.shape, dtype=np.float32),
         "opponent_legal_mask": np.zeros(policy.shape, dtype=np.uint8),
@@ -109,15 +123,15 @@ class ReplayBuffer:
                 "replay shards do not reach the checkpoint cursor"
             )
 
-    def append(self, samples: list[dict]) -> None:
+    def append(self, samples: Sequence[Mapping]) -> None:
         """Publish new samples without deleting the previous replay window."""
         self._size_windows.clear()
         for size, group in groupby(samples, key=_board_size):
             while chunk := list(islice(group, self.shard_size)):
                 self._append_shard(size, chunk)
 
-    def _append_shard(self, size: int, samples: list[dict]) -> None:
-        arrays = {
+    def _append_shard(self, size: int, samples: list[Mapping]) -> None:
+        arrays: dict[_ReplayField, np.ndarray] = {
             name: np.stack([sample[name] for sample in samples])
             for name in FIELDS
         }
