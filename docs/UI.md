@@ -70,19 +70,30 @@ search analyser.
   to preview it and press Enter or Space to place it.
 - A ring marks the square the last pawn move came from. If the most recent
   action was a wall placement, that wall is brighter until the next action.
-- **Win probability** charts the analysis as it arrives, starting at ply 0.
-  Two-player games show South with a 50% reference line. Four-player games
-  show all seats. Hover or focus a point to see the ply, the action that
-  reached it, and the probabilities.
-- Turn on **Best move** during a human turn to see the recommended pawn
-  destination or wall placement. A fainter outline marks the next action
-  in the same search line. The control starts off. A recommended pass
-  highlights **Pass turn**. An expected pass appears above the board.
+- **Win probability** shows the chances at the displayed position above the
+  chart and in the bar beside the board. The chart starts at ply 0.
+  Two-player games plot South with a 50% reference line. Four-player
+  games plot all seats.
+- Select a move in the list or tap, click, or drag across the chart to
+  review a position. Left and Right step through the game. Home goes to
+  the start. End, Escape, and **Back to live** return to the current
+  position. You can only play moves at the live position.
+- The list and chart mark losses in the mover's win probability of at least
+  10, 20, and 30 percentage points with `?!`, `?`, and `??`. The mark
+  shows the recommended move and the mover's chance before the move.
+  A mark requires probabilities on both sides of the move and is skipped
+  if the mover followed the recommendation.
+- Turn on **Best move** to see the recommendation and a fainter outline
+  for the expected reply. During review, a dotted outline shows what was
+  actually played next, even with **Best move** off. A recommended pass
+  highlights **Pass turn** in live play. Passes in review appear as text
+  above the board.
 - The **Engine analysis** panel shows depth, evaluation, and principal
   variation from the engine seat's search when it supplies them. The
   evaluation names that seat and gives mate distances in plies.
 - Select **Undo** or press **U** to rewind to before the most recent
-  human action. This also removes subsequent actions and chart points.
+  human action. This returns you to live play and removes the later moves
+  and chart points.
 - When the game ends, the board overlay and turn panel show the winner or
   draw. Select **New game** on the board to open setup. See
   [Rules and notation](RULES.md) for the details behind the board and

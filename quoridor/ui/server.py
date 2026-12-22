@@ -44,6 +44,12 @@ _STATIC_FILES = {
     "/": ("index.html", "text/html"),
     "/index.html": ("index.html", "text/html"),
     "/app.js": ("app.js", "text/javascript"),
+    "/analysis.mjs": ("analysis.mjs", "text/javascript"),
+    "/board.mjs": ("board.mjs", "text/javascript"),
+    "/dom.mjs": ("dom.mjs", "text/javascript"),
+    "/game.mjs": ("game.mjs", "text/javascript"),
+    "/replay.mjs": ("replay.mjs", "text/javascript"),
+    "/setup.mjs": ("setup.mjs", "text/javascript"),
     "/style.css": ("style.css", "text/css"),
 }
 _GAME_PATH = re.compile(r"/api/games/([a-f0-9]{32})(/actions|/undo)?")

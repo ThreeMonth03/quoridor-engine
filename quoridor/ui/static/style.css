@@ -165,6 +165,19 @@ kbd {
     user-select: none;
 }
 
+#probability-bar {
+    position: absolute;
+    inset: 5% 1% 5% auto;
+    width: clamp(5px, 1.4%, 10px);
+    display: flex;
+    flex-direction: column;
+    border-radius: 6px;
+    background: var(--border);
+    overflow: hidden;
+}
+
+#probability-bar span { flex: 0 0 auto; background: var(--seat); }
+
 .board-back { fill: #273530; stroke: #41534a; }
 
 .square { fill: #34453d; }
@@ -201,7 +214,9 @@ kbd {
 
 .move-hint.reply { opacity: 0.6; stroke-width: 2; stroke-dasharray: 5 4; }
 
-.pass-reply { fill: var(--seat); font-size: 13px; text-anchor: middle; opacity: 0.75; }
+.move-hint.played { fill: none; stroke: #f4f4ed; stroke-dasharray: 2 5; stroke-width: 4; }
+
+.pass-reply { fill: #f4f4ed; font-size: 13px; text-anchor: middle; opacity: 0.75; }
 
 #pass.suggested { border-color: var(--accent); color: var(--accent); }
 
@@ -263,6 +278,8 @@ kbd {
     justify-content: space-between;
     align-items: center;
 }
+
+.turn-controls { display: grid; justify-items: end; gap: 0.3rem; }
 
 .turn {
     display: flex;
@@ -329,7 +346,17 @@ kbd {
 
 .wall-count strong { color: #f4f4ed; }
 
-#probability-chart { display: block; width: 100%; padding-inline: 0.4rem; }
+.probability-panel .panel-heading { gap: 0.55rem; flex-wrap: wrap; }
+
+#probability-chart {
+    display: block;
+    width: 100%;
+    padding-inline: 0.4rem;
+    touch-action: none;
+    user-select: none;
+}
+
+#probability-chart:focus-visible { outline-offset: -3px; }
 
 #probability-chart text {
     fill: var(--muted);
@@ -345,9 +372,17 @@ kbd {
 
 .probability-point { fill: var(--seat); }
 
-.probability-target { fill: transparent; }
+.probability-target { fill: transparent; cursor: ew-resize; }
 
-.probability-target:hover, .probability-target:focus { fill: #ffffff12; }
+.probability-selection { stroke: var(--accent); stroke-dasharray: 3 3; }
+
+#probability-chart .probability-mark {
+    fill: var(--accent);
+    font-weight: 700;
+    paint-order: stroke;
+    stroke: var(--panel);
+    stroke-width: 2px;
+}
 
 #probability-legend {
     display: flex;
@@ -388,25 +423,36 @@ kbd {
     list-style: none;
     max-height: 15rem;
     overflow: auto;
-    counter-reset: move;
+    position: relative;
 }
 
-#record li {
-    counter-increment: move;
+#record li { border-top: 1px solid var(--border); }
+
+#record button {
     display: grid;
-    grid-template-columns: 2.4rem 1fr auto;
+    grid-template-columns: 2rem 1fr auto;
     align-items: baseline;
-    gap: 0.35rem;
-    border-top: 1px solid var(--border);
-    padding: 0.45rem 0;
+    gap: 0.15rem 0.35rem;
+    width: 100%;
+    min-height: 2.4rem;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    padding: 0.45rem 0.3rem;
+    text-align: left;
     font-size: 0.85rem;
+    font-weight: 400;
 }
 
-#record li::before {
-    content: counter(move) ".";
-    font: 0.75rem ui-monospace, monospace;
-    color: var(--muted);
-}
+#record button:hover, #record button[aria-current="true"] { background: #24312b; }
+
+#record button:focus-visible { outline-offset: -2px; }
+
+.move-number { font: 0.75rem ui-monospace, monospace; color: var(--muted); }
+
+.move-mark { grid-column: 2 / -1; color: var(--accent); font-size: 0.75rem; }
+
+.move-mark:empty { display: none; }
 
 #record li code { color: var(--seat); }
 

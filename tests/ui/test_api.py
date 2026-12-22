@@ -192,7 +192,13 @@ def analysis_client():
     ("path", "mime", "marker"),
     [
         ("/", "text/html", b'id="board"'),
-        ("/app.js", "text/javascript", b"drawBoard"),
+        ("/app.js", "text/javascript", b"start(window)"),
+        ("/analysis.mjs", "text/javascript", b"createAnalysis"),
+        ("/board.mjs", "text/javascript", b"createBoard"),
+        ("/dom.mjs", "text/javascript", b"createView"),
+        ("/game.mjs", "text/javascript", b"rebuildPosition"),
+        ("/replay.mjs", "text/javascript", b"rebuildPosition"),
+        ("/setup.mjs", "text/javascript", b"createSetup"),
         ("/style.css", "text/css", b".board-back"),
     ],
 )
@@ -418,6 +424,78 @@ def test_four_player_forced_pass_and_wall_undo(client):
         final = client.move(game_id, action)
     assert final["state"]["result"] == "win"
     assert final["state"]["winner"] == 0
+
+
+@pytest.fixture(params=["reference", "native"])
+def replay_client(request):
+    command = _COMMAND
+    if request.param == "native":
+        override = os.environ.get("QUORIDOR_ENGINE")
+        if not override and not _NATIVE.is_file():
+            pytest.skip("Native QTP engine unavailable. Run make build.")
+        command = shlex.split(override) if override else (str(_NATIVE),)
+    with running_client(command, analysis_time_ms=0) as connection:
+        yield connection
+
+
+@pytest.mark.parametrize(
+    ("size", "players", "record"),
+    [
+        (3, 2, ["a1", "b2", "b1h", "a2", "a3"]),
+        (3, 4, ["b1v", "b2", "a1v", "c3", "pass", "a3", "b2", "c2", "b3"]),
+        (
+            4,
+            4,
+            [
+                "c2",
+                "b2",
+                "b3",
+                "d2",
+                "c3",
+                "b1h",
+                "a2",
+                "c2",
+                "b3",
+                "a1",
+                "a3",
+                "b2",
+                "a2",
+                "b1",
+                "a1",
+            ],
+        ),
+    ],
+)
+def test_browser_replays_each_server_position(
+    replay_client, size, players, record
+):
+    initial = replay_client.new(size, 1, [_HUMAN] * players)
+    states = [initial["state"]]
+    states.extend(
+        replay_client.move(initial["id"], action)["state"] for action in record
+    )
+    source = """
+        import { readFileSync } from "node:fs";
+        import { rebuildPosition } from "./quoridor/ui/static/replay.mjs";
+        const state = JSON.parse(readFileSync(0, "utf8"));
+        const positions = Array.from({ length: state.ply + 1 }, (_, ply) =>
+            rebuildPosition(state, state.record, ply),
+        );
+        console.log(JSON.stringify(positions));
+    """
+    browser = subprocess.run(
+        ["node", "--input-type=module", "-e", source],
+        input=json.dumps(states[-1]),
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+    # The board uses the position fields, not the engine's path distances.
+    expected = [
+        {name: value for name, value in state.items() if name != "distances"}
+        for state in states
+    ]
+    assert json.loads(browser.stdout) == expected
 
 
 def test_requests_and_undo_during_search(client, monkeypatch):

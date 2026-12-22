@@ -20,7 +20,7 @@ export default [
         languageOptions: { sourceType: "commonjs", globals: globals.node },
     },
     {
-        files: ["quoridor/ui/static/**/*.js"],
-        languageOptions: { sourceType: "script", globals: globals.browser },
+        files: ["quoridor/ui/static/**/*.{js,mjs}"],
+        languageOptions: { sourceType: "module", globals: globals.browser },
     },
 ];
