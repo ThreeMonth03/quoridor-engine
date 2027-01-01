@@ -6,8 +6,8 @@
     "@eslint/js": "10.0.1",
     "eslint": "10.17.0",
     "eslint-plugin-sonarjs": "4.2.3",
-    "globals": "17.15.0",
-    "jscpd": "5.4.4",
+    "globals": "17.15.1",
+    "jscpd": "5.5.0",
     "prettier": "3.10.3"
   }
 }
